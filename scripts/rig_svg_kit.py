@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""
+Rig-Ready SVG DSL for Stage 1 (Design & Joint Rigging).
+Outputs clean, hierarchical SVG with <g id="..." data-pivot="cx,cy"> and optional
+hidden motion paths so Stage 2 (GSAP + @napi-rs/canvas) can animate every part cleanly.
+"""
+
+from __future__ import annotations
+
+from html import escape
+from pathlib import Path
+
+
+def _fmt(v: float) -> str:
+    s = f"{float(v):.2f}"
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+class PathBuilder:
+    """Fluent SVG path data ('d') builder with Catmull-Rom smooth spline support."""
+
+    def __init__(self) -> None:
+        self._cmds: list[str] = []
+
+    def M(self, x: float, y: float) -> "PathBuilder":
+        self._cmds.append(f"M {_fmt(x)} {_fmt(y)}")
+        return self
+
+    def L(self, x: float, y: float) -> "PathBuilder":
+        self._cmds.append(f"L {_fmt(x)} {_fmt(y)}")
+        return self
+
+    def C(self, x1: float, y1: float, x2: float, y2: float, x: float, y: float) -> "PathBuilder":
+        self._cmds.append(f"C {_fmt(x1)} {_fmt(y1)}, {_fmt(x2)} {_fmt(y2)}, {_fmt(x)} {_fmt(y)}")
+        return self
+
+    def Q(self, x1: float, y1: float, x: float, y: float) -> "PathBuilder":
+        self._cmds.append(f"Q {_fmt(x1)} {_fmt(y1)}, {_fmt(x)} {_fmt(y)}")
+        return self
+
+    def A(self, rx: float, ry: float, rot: float, large_arc: int, sweep: int, x: float, y: float) -> "PathBuilder":
+        self._cmds.append(f"A {_fmt(rx)} {_fmt(ry)} {_fmt(rot)} {int(large_arc)} {int(sweep)} {_fmt(x)} {_fmt(y)}")
+        return self
+
+    def Z(self) -> "PathBuilder":
+        self._cmds.append("Z")
+        return self
+
+    @classmethod
+    def smooth_poly(cls, pts: list[tuple[float, float]], closed: bool = True, tension: float = 0.35) -> str:
+        """Convert polygon points into a smooth C1 cubic Bezier path."""
+        n = len(pts)
+        if n < 2:
+            return ""
+        if n == 2:
+            return f"M {_fmt(pts[0][0])} {_fmt(pts[0][1])} L {_fmt(pts[1][0])} {_fmt(pts[1][1])}"
+        pb = cls().M(pts[0][0], pts[0][1])
+        k = float(tension) / 2.0
+        seg_count = n if closed else n - 1
+        for i in range(seg_count):
+            p0 = pts[(i - 1) % n] if closed else pts[max(0, i - 1)]
+            p1 = pts[i]
+            p2 = pts[(i + 1) % n]
+            p3 = pts[(i + 2) % n] if closed else pts[min(n - 1, i + 2)]
+            c1x = p1[0] + (p2[0] - p0[0]) * k
+            c1y = p1[1] + (p2[1] - p0[1]) * k
+            c2x = p2[0] - (p3[0] - p1[0]) * k
+            c2y = p2[1] - (p3[1] - p1[1]) * k
+            pb.C(c1x, c1y, c2x, c2y, p2[0], p2[1])
+        if closed:
+            pb.Z()
+        return pb.build()
+
+    def build(self) -> str:
+        return " ".join(self._cmds)
+
+
+def _style_attrs(
+    fill: str = "none",
+    stroke: str = "none",
+    stroke_width: float = 0.0,
+    opacity: float = 1.0,
+    linecap: str = "round",
+    linejoin: str = "round",
+    dash: str | None = None,
+) -> str:
+    parts = [f'fill="{escape(str(fill))}"']
+    if stroke and stroke != "none":
+        parts.append(f'stroke="{escape(str(stroke))}"')
+        parts.append(f'stroke-width="{_fmt(stroke_width)}"')
+        parts.append(f'stroke-linecap="{escape(linecap)}"')
+        parts.append(f'stroke-linejoin="{escape(linejoin)}"')
+        if dash:
+            parts.append(f'stroke-dasharray="{escape(dash)}"')
+    if opacity < 0.999:
+        parts.append(f'opacity="{_fmt(opacity)}"')
+    return " ".join(parts)
+
+
+class RigGroup:
+    """Hierarchical <g> node carrying an id, optional joint pivot, and child shapes/groups."""
+
+    def __init__(
+        self,
+        group_id: str,
+        pivot: tuple[float, float] | None = None,
+        opacity: float = 1.0,
+        clip_path: str | None = None,
+        role: str = "",
+    ) -> None:
+        self.id = str(group_id).strip()
+        if not self.id:
+            raise ValueError("RigGroup id must be non-empty")
+        self.pivot = (float(pivot[0]), float(pivot[1])) if pivot is not None else None
+        self.opacity = float(opacity)
+        self.clip_path = clip_path
+        self.role = role
+        self.children: list[str | "RigGroup"] = []
+
+    def group(
+        self,
+        group_id: str,
+        pivot: tuple[float, float] | None = None,
+        opacity: float = 1.0,
+        clip_path: str | None = None,
+        role: str = "",
+    ) -> "RigGroup":
+        g = RigGroup(group_id, pivot=pivot, opacity=opacity, clip_path=clip_path, role=role)
+        self.children.append(g)
+        return g
+
+    def path(
+        self,
+        d: str | PathBuilder,
+        fill: str = "none",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+        linecap: str = "round",
+        linejoin: str = "round",
+        dash: str | None = None,
+        elem_id: str | None = None,
+        role: str = "",
+    ) -> "RigGroup":
+        d_str = d.build() if isinstance(d, PathBuilder) else str(d)
+        extra = []
+        if elem_id:
+            extra.append(f'id="{escape(elem_id)}"')
+        if role:
+            extra.append(f'data-role="{escape(role)}"')
+        attrs = _style_attrs(fill, stroke, stroke_width, opacity, linecap, linejoin, dash)
+        extra_s = (" " + " ".join(extra)) if extra else ""
+        self.children.append(f'<path{extra_s} d="{escape(d_str)}" {attrs} />')
+        return self
+
+    def rect(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        rx: float = 0.0,
+        ry: float = 0.0,
+        fill: str = "none",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        r_attr = f' rx="{_fmt(rx)}" ry="{_fmt(ry or rx)}"' if (rx or ry) else ""
+        attrs = _style_attrs(fill, stroke, stroke_width, opacity)
+        self.children.append(
+            f'<rect x="{_fmt(x)}" y="{_fmt(y)}" width="{_fmt(w)}" height="{_fmt(h)}"{r_attr} {attrs} />'
+        )
+        return self
+
+    def circle(
+        self,
+        cx: float,
+        cy: float,
+        r: float,
+        fill: str = "none",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        attrs = _style_attrs(fill, stroke, stroke_width, opacity)
+        self.children.append(f'<circle cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="{_fmt(r)}" {attrs} />')
+        return self
+
+    def ellipse(
+        self,
+        cx: float,
+        cy: float,
+        rx: float,
+        ry: float,
+        fill: str = "none",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        attrs = _style_attrs(fill, stroke, stroke_width, opacity)
+        self.children.append(f'<ellipse cx="{_fmt(cx)}" cy="{_fmt(cy)}" rx="{_fmt(rx)}" ry="{_fmt(ry)}" {attrs} />')
+        return self
+
+    def polygon(
+        self,
+        pts: list[tuple[float, float]],
+        fill: str = "none",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        p_str = " ".join(f"{_fmt(x)},{_fmt(y)}" for x, y in pts)
+        attrs = _style_attrs(fill, stroke, stroke_width, opacity)
+        self.children.append(f'<polygon points="{p_str}" {attrs} />')
+        return self
+
+    def line(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        stroke: str = "#000000",
+        stroke_width: float = 2.0,
+        linecap: str = "round",
+        opacity: float = 1.0,
+        dash: str | None = None,
+    ) -> "RigGroup":
+        attrs = _style_attrs("none", stroke, stroke_width, opacity, linecap=linecap, dash=dash)
+        self.children.append(f'<line x1="{_fmt(x1)}" y1="{_fmt(y1)}" x2="{_fmt(x2)}" y2="{_fmt(y2)}" {attrs} />')
+        return self
+
+    def text(
+        self,
+        content: str,
+        x: float,
+        y: float,
+        font_size: float = 36.0,
+        fill: str = "#0f172a",
+        font_family: str = "sans-serif",
+        font_weight: str = "700",
+        anchor: str = "middle",
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        op = f' opacity="{_fmt(opacity)}"' if opacity < 0.999 else ""
+        self.children.append(
+            f'<text x="{_fmt(x)}" y="{_fmt(y)}" font-family="{escape(font_family)}" '
+            f'font-size="{_fmt(font_size)}" font-weight="{escape(str(font_weight))}" '
+            f'text-anchor="{escape(anchor)}" fill="{escape(fill)}"{op}>{escape(content)}</text>'
+        )
+        return self
+
+    def render(self, indent: int = 2) -> str:
+        pad = " " * indent
+        attrs = [f'id="{escape(self.id)}"']
+        if self.pivot is not None:
+            attrs.append(f'data-pivot="{_fmt(self.pivot[0])},{_fmt(self.pivot[1])}"')
+        if self.role:
+            attrs.append(f'data-role="{escape(self.role)}"')
+        if self.opacity < 0.999:
+            attrs.append(f'opacity="{_fmt(self.opacity)}"')
+        if self.clip_path:
+            attrs.append(f'clip-path="url(#{escape(self.clip_path)})"')
+        lines = [f"{pad}<g {' '.join(attrs)}>"]
+        for ch in self.children:
+            if isinstance(ch, RigGroup):
+                lines.append(ch.render(indent + 2))
+            else:
+                lines.append(f"{pad}  {ch}")
+        lines.append(f"{pad}</g>")
+        return "\n".join(lines)
+
+
+class RigScene:
+    """Root SVG container managing <defs>, named RigGroups, and motion paths."""
+
+    def __init__(self, width: int = 1920, height: int = 1080, background: str | None = None) -> None:
+        self.width = int(width)
+        self.height = int(height)
+        self.background = background
+        self._defs: list[str] = []
+        self._motion_paths: list[tuple[str, str]] = []
+        self._groups: list[RigGroup] = []
+
+    def linear_grad(
+        self,
+        grad_id: str,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        stops: list[tuple[float, str, float]] | list[tuple[float, str]],
+        units: str = "userSpaceOnUse",
+    ) -> str:
+        stop_xml = []
+        for st in stops:
+            off = st[0]
+            col = st[1]
+            op = st[2] if len(st) > 2 else 1.0
+            stop_xml.append(f'      <stop offset="{_fmt(off * 100)}%" stop-color="{escape(col)}" stop-opacity="{_fmt(op)}" />')
+        self._defs.append(
+            f'    <linearGradient id="{escape(grad_id)}" gradientUnits="{escape(units)}" '
+            f'x1="{_fmt(x1)}" y1="{_fmt(y1)}" x2="{_fmt(x2)}" y2="{_fmt(y2)}">\n'
+            + "\n".join(stop_xml)
+            + "\n    </linearGradient>"
+        )
+        return f"url(#{grad_id})"
+
+    def radial_grad(
+        self,
+        grad_id: str,
+        cx: float,
+        cy: float,
+        r: float,
+        stops: list[tuple[float, str, float]] | list[tuple[float, str]],
+        units: str = "userSpaceOnUse",
+    ) -> str:
+        stop_xml = []
+        for st in stops:
+            off = st[0]
+            col = st[1]
+            op = st[2] if len(st) > 2 else 1.0
+            stop_xml.append(f'      <stop offset="{_fmt(off * 100)}%" stop-color="{escape(col)}" stop-opacity="{_fmt(op)}" />')
+        self._defs.append(
+            f'    <radialGradient id="{escape(grad_id)}" gradientUnits="{escape(units)}" '
+            f'cx="{_fmt(cx)}" cy="{_fmt(cy)}" r="{_fmt(r)}">\n'
+            + "\n".join(stop_xml)
+            + "\n    </radialGradient>"
+        )
+        return f"url(#{grad_id})"
+
+    def clip_rect(self, clip_id: str, x: float, y: float, w: float, h: float, rx: float = 0.0) -> str:
+        r_attr = f' rx="{_fmt(rx)}" ry="{_fmt(rx)}"' if rx else ""
+        self._defs.append(
+            f'    <clipPath id="{escape(clip_id)}">\n'
+            f'      <rect x="{_fmt(x)}" y="{_fmt(y)}" width="{_fmt(w)}" height="{_fmt(h)}"{r_attr} />\n'
+            f'    </clipPath>'
+        )
+        return clip_id
+
+    def clip_path(self, clip_id: str, d: str | PathBuilder) -> str:
+        d_str = d.build() if isinstance(d, PathBuilder) else str(d)
+        self._defs.append(
+            f'    <clipPath id="{escape(clip_id)}">\n'
+            f'      <path d="{escape(d_str)}" />\n'
+            f'    </clipPath>'
+        )
+        return clip_id
+
+    def motion_path(self, path_id: str, d: str | PathBuilder) -> str:
+        """Embed an invisible guide path for Stage 2 followPath/trimPath."""
+        d_str = d.build() if isinstance(d, PathBuilder) else str(d)
+        self._motion_paths.append((str(path_id), d_str))
+        return path_id
+
+    def group(
+        self,
+        group_id: str,
+        pivot: tuple[float, float] | None = None,
+        opacity: float = 1.0,
+        clip_path: str | None = None,
+        role: str = "",
+    ) -> RigGroup:
+        g = RigGroup(group_id, pivot=pivot, opacity=opacity, clip_path=clip_path, role=role)
+        self._groups.append(g)
+        return g
+
+    def validate(self) -> list[str]:
+        seen: set[str] = set()
+        dups: list[str] = []
+
+        def _walk(g: RigGroup) -> None:
+            if g.id in seen:
+                dups.append(g.id)
+            seen.add(g.id)
+            for ch in g.children:
+                if isinstance(ch, RigGroup):
+                    _walk(ch)
+
+        for root_g in self._groups:
+            _walk(root_g)
+        if dups:
+            raise ValueError(f"Duplicate RigGroup id(s): {', '.join(dups)}")
+        if not self._groups:
+            raise ValueError("RigScene has no RigGroups to export.")
+        return sorted(seen)
+
+    def to_svg(self) -> str:
+        self.validate()
+        parts = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width}" height="{self.height}" viewBox="0 0 {self.width} {self.height}">'
+        ]
+        if self._defs:
+            parts.append("  <defs>")
+            parts.extend(self._defs)
+            parts.append("  </defs>")
+        if self.background:
+            parts.append(f'  <rect id="__bg" x="0" y="0" width="{self.width}" height="{self.height}" fill="{escape(self.background)}" />')
+        for g in self._groups:
+            parts.append(g.render(2))
+        if self._motion_paths:
+            parts.append('  <g id="__motion_paths" data-role="motion-paths" opacity="0">')
+            for pid, d_str in self._motion_paths:
+                parts.append(f'    <path id="{escape(pid)}" data-role="motion-path" d="{escape(d_str)}" fill="none" stroke="none" />')
+            parts.append("  </g>")
+        parts.append("</svg>")
+        return "\n".join(parts) + "\n"
+
+    def save(self, out_path: str | Path) -> Path:
+        p = Path(out_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(self.to_svg(), encoding="utf-8")
+        return p

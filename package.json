@@ -1,0 +1,12 @@
+{
+  "name": "rigmotion-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Two-stage Rig-Ready SVG designer (Python DSL + resvg) and AE-style dynamic SVG animator (GSAP + @napi-rs/canvas + FFmpeg).",
+  "type": "module",
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.70",
+    "@resvg/resvg-js": "^2.6.2",
+    "gsap": "^3.12.7"
+  }
+}
