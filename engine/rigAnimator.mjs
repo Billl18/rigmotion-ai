@@ -408,9 +408,10 @@ export class AnimScene {
     return this;
   }
 
-  mountSvg(svgPath, { supersample = 2, fitToScene = true } = {}) {
+  mountSvg(svgPath, { supersample = null, fitToScene = true } = {}) {
     const svgText = fs.readFileSync(svgPath, 'utf8');
     const parsed = parseRigXml(svgText);
+    const ss = supersample ?? ((parsed.vw >= 3200 || parsed.vh >= 3200) ? 1 : 2);
     this._sourceSvgSize = { vw: parsed.vw, vh: parsed.vh };
     Object.assign(this.motionPaths, parsed.motionPaths);
 
@@ -420,7 +421,7 @@ export class AnimScene {
 
     const buildNode = (node, parentTransforms = []) => {
       const chain = node.transform ? [...parentTransforms, node.transform] : parentTransforms;
-      const spriteInfo = rasterizeGroupOwnShapes(node, parsed.vw, parsed.vh, parsed.defsXml, supersample, chain);
+      const spriteInfo = rasterizeGroupOwnShapes(node, parsed.vw, parsed.vh, parsed.defsXml, ss, chain);
       let px = parsed.vw / 2;
       let py = parsed.vh / 2;
       if (node.pivotAttr) {
