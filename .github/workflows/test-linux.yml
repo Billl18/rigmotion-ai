@@ -27,7 +27,7 @@ jobs:
 
       - name: Syntax check & end-to-end two-stage smoke test
         run: |
-          python3 -m py_compile scripts/rig_svg_kit.py scripts/run_rig_svg.py scripts/ref_blueprint.py
+          python3 -m py_compile scripts/rig_svg_kit.py scripts/run_rig_svg.py scripts/ref_blueprint.py examples/humanoid_demo.py
           node --check engine/rigAnimator.mjs
           node --check scripts/render_anim.mjs
           node --check scripts/audit_rig_anim.mjs

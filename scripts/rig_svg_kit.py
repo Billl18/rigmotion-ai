@@ -562,3 +562,119 @@ class RigScene:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(self.to_svg(), encoding="utf-8")
         return p
+
+
+def create_humanoid_rig(
+    parent: RigScene | RigGroup,
+    joints: dict[str, tuple[float, float]],
+    *,
+    prefix: str = "char",
+    arm_back: str = "right",
+    leg_back: str = "right",
+    radii: dict[str, float] | None = None,
+    skin_color: str = "#f1c29b",
+    draw_base_limbs: bool = False,
+) -> dict[str, RigGroup]:
+    """
+    Build a parametric, joint-tucked character armature (<g id data-pivot>) from reference joint coordinates.
+    Only 'hip' and 'neck' are required; arms and legs are optional (works for busts, 3/4, or full-body rigs).
+    Returns a dict of named slot RigGroups ready to be clothed/styled by the caller.
+    """
+    if "hip" not in joints or "neck" not in joints:
+        raise ValueError("joints must include at least 'hip' and 'neck' (x, y) tuples.")
+
+    hip = joints["hip"]
+    neck = joints["neck"]
+    torso_len = max(40.0, math.hypot(neck[0] - hip[0], neck[1] - hip[1]))
+    rad = {
+        "neck": torso_len * 0.085,
+        "arm_upper": torso_len * 0.105,
+        "arm_fore": torso_len * 0.09,
+        "arm_wrist": torso_len * 0.068,
+        "leg_upper": torso_len * 0.145,
+        "leg_knee": torso_len * 0.115,
+        "leg_ankle": torso_len * 0.08,
+    }
+    if radii:
+        for k, v in radii.items():
+            rad[k] = float(v)
+
+    root = parent.group(prefix, pivot=hip)
+    slots: dict[str, RigGroup] = {"root": root}
+
+    def _build_arm(side: str) -> None:
+        s_code = "l" if side == "left" else "r"
+        sh = joints.get(f"shoulder_{s_code}")
+        el = joints.get(f"elbow_{s_code}")
+        wr = joints.get(f"wrist_{s_code}")
+        if sh is None:
+            return
+        upper = root.group(f"{prefix}_arm_{s_code}_upper", pivot=sh)
+        slots[f"arm_{s_code}_upper"] = upper
+        if draw_base_limbs and el is not None:
+            upper.limb(sh[0], sh[1], el[0], el[1], rad["arm_upper"], rad["arm_fore"], fill=skin_color)
+        if el is not None:
+            fore = upper.group(f"{prefix}_arm_{s_code}_fore", pivot=el)
+            slots[f"arm_{s_code}_fore"] = fore
+            if draw_base_limbs and wr is not None:
+                fore.limb(el[0], el[1], wr[0], wr[1], rad["arm_fore"], rad["arm_wrist"], fill=skin_color)
+            if wr is not None:
+                hand = fore.group(f"{prefix}_hand_{s_code}", pivot=wr)
+                slots[f"hand_{s_code}"] = hand
+                if draw_base_limbs:
+                    hand.circle(wr[0], wr[1], rad["arm_wrist"] * 1.15, fill=skin_color)
+
+    def _build_leg(side: str) -> None:
+        s_code = "l" if side == "left" else "r"
+        hp = joints.get(f"hip_{s_code}")
+        kn = joints.get(f"knee_{s_code}")
+        ak = joints.get(f"ankle_{s_code}")
+        if hp is None:
+            return
+        upper = root.group(f"{prefix}_leg_{s_code}_upper", pivot=hp)
+        slots[f"leg_{s_code}_upper"] = upper
+        if draw_base_limbs and kn is not None:
+            upper.limb(hp[0], hp[1], kn[0], kn[1], rad["leg_upper"], rad["leg_knee"], fill=skin_color)
+        if kn is not None:
+            lower = upper.group(f"{prefix}_leg_{s_code}_lower", pivot=kn)
+            slots[f"leg_{s_code}_lower"] = lower
+            if draw_base_limbs and ak is not None:
+                lower.limb(kn[0], kn[1], ak[0], ak[1], rad["leg_knee"], rad["leg_ankle"], fill=skin_color)
+            if ak is not None:
+                foot = lower.group(f"{prefix}_foot_{s_code}", pivot=ak)
+                slots[f"foot_{s_code}"] = foot
+
+    ab = "right" if arm_back == "right" else "left"
+    af = "left" if ab == "right" else "right"
+    lb = "right" if leg_back == "right" else "left"
+    lf = "left" if lb == "right" else "right"
+
+    # Strict back-to-front Z-order: both legs tuck cleanly behind torso hem; only front arm overlaps torso
+    _build_arm(ab)
+    _build_leg(lb)
+    _build_leg(lf)
+
+    torso = root.group(f"{prefix}_torso", pivot=hip)
+    slots["torso"] = torso
+
+    head = root.group(f"{prefix}_head", pivot=neck)
+    slots["head"] = head
+    hw_back = head.group(f"{prefix}_headwear_back", pivot=neck)
+    head_base = head.group(f"{prefix}_head_base", pivot=neck)
+    face = head.group(f"{prefix}_face", pivot=neck)
+    hw_front = head.group(f"{prefix}_headwear_front", pivot=neck)
+    slots["headwear_back"] = hw_back
+    slots["head_base"] = head_base
+    slots["face"] = face
+    slots["headwear_front"] = hw_front
+
+    if draw_base_limbs:
+        hd = joints.get("head")
+        if hd is None:
+            ux = (neck[0] - hip[0]) / torso_len
+            uy = (neck[1] - hip[1]) / torso_len
+            hd = (neck[0] + ux * torso_len * 0.28, neck[1] + uy * torso_len * 0.28)
+        head_base.limb(neck[0], neck[1] + rad["neck"] * 0.6, hd[0], hd[1] + rad["neck"], rad["neck"], rad["neck"], fill=skin_color)
+
+    _build_arm(af)
+    return slots

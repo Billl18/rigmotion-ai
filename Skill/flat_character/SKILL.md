@@ -31,10 +31,12 @@ Gunakan skill ini **setiap kali gambar referensi memuat karakter** (manusia, ana
   - **Lapis `front` (`hair_front` / `headwear_front`)**: digambar **setelah** wajah/dahi memakai kurva `smooth_poly` halus.
 - Manfaat: saat `head` miring atau mengangguk di Tahap 3, tidak pernah muncul celah kosong atau kepala terlihat terpotong.
 
-### 5. Sendi & Pakaian Adaptif
-- **Hanya buat `<g id data-pivot>` untuk bagian yang memang terlihat dan perlu bergerak** (mis. karakter setengah badan tidak perlu grup kaki).
-- Urutan menggambar dari **BELAKANG → DEPAN**: `arm_back` → `leg_back` → `headwear_back` → `torso` → `leg_front` → `head` → `headwear_front` → `arm_front`.
-- Lengan/kaki memakai **`g.limb(x1, y1, x2, y2, r1, r2)`** berpusat tepat di poros bahu/siku/pinggul/lutut (*joint tucking* masuk sedikit ke badan induk).
+### 5. Sendi & Pakaian Adaptif (Gunakan `create_humanoid_rig` Bila Cocok!)
+- Untuk karakter humanoid (setengah badan, 3/4, maupun penuh badan), disarankan memakai helper parametrik **`create_humanoid_rig(parent, joints, prefix="char", arm_back="right", leg_back="right", skin_color=..., draw_base_limbs=True)`** dari `scripts/rig_svg_kit.py`:
+  - Hanya **`hip`** dan **`neck`** yang wajib — titik lengan (`shoulder_l/r`, `elbow_l/r`, `wrist_l/r`) dan kaki (`hip_l/r`, `knee_l/r`, `ankle_l/r`) opsional sesuai yang terlihat di gambar referensi!
+  - Mesin otomatis membuat seluruh `<g id data-pivot>` berurutan dari **BELAKANG → DEPAN** (`arm_back`, `leg_back`, `leg_front`, `torso`, `head` -> `headwear_back` / `head_base` / `face` / `headwear_front`, `arm_front`) plus kapsul sendi *joint-tucked* (kedua pangkal kaki tertutup rapi oleh ujung bawah baju/rok).
+  - Cukup *"pakaikan"* baju, lengan baju, celana, sepatu, rambut/hijab, wajah (`local_frame`), dan properti langsung ke slot dict yang dikembalikan (`rig["torso"]`, `rig["headwear_back"]`, `rig["face"]`, `rig["arm_r_upper"]`, dst.).
+- Contoh lengkap tersedia di `examples/humanoid_demo.py`.
 - Kerah, lapel, lengan baju, lipatan kain, dan rok wajib memakai **`smooth_poly` / kurva `C`** (bukan `L ... L ... L` patah-patah).
 
 ## Cek Wajib 3 Poin di `zoom_qa` Karakter
