@@ -368,6 +368,32 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _estimate_shift_hint(ref_rgb: np.ndarray, svg_rgb: np.ndarray, max_shift: int = 28) -> tuple[int, int, float, float]:
+    """Find small (dx, dy) shift of SVG patch that best lowers RGB RMSE against REF patch."""
+    h, w, _ = ref_rgb.shape
+    scale = min(1.0, 96.0 / max(1, max(w, h)))
+    sw, sh = max(24, int(round(w * scale))), max(24, int(round(h * scale)))
+    ra = np.asarray(Image.fromarray(ref_rgb).resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+    sa = np.asarray(Image.fromarray(svg_rgb).resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+    base_rmse = float(np.sqrt(np.mean((ra - sa) ** 2)))
+    lim = max(2, int(round(max_shift * scale)))
+    best = (0, 0, base_rmse)
+    for dy in range(-lim, lim + 1, 2):
+        for dx in range(-lim, lim + 1, 2):
+            if dx == 0 and dy == 0:
+                continue
+            rx0, rx1 = max(0, dx), min(sw, sw + dx)
+            ry0, ry1 = max(0, dy), min(sh, sh + dy)
+            sx0, sx1 = max(0, -dx), min(sw, sw - dx)
+            sy0, sy1 = max(0, -dy), min(sh, sh - dy)
+            if rx1 - rx0 < sw // 2 or ry1 - ry0 < sh // 2:
+                continue
+            err = float(np.sqrt(np.mean((ra[ry0:ry1, rx0:rx1] - sa[sy0:sy1, sx0:sx1]) ** 2)))
+            if err < best[2]:
+                best = (dx, dy, err)
+    return (int(round(best[0] / scale)), int(round(best[1] / scale)), base_rmse, best[2])
+
+
 def cmd_overlay(args: argparse.Namespace) -> int:
     ref_p = Path(args.ref).resolve()
     svg_p = Path(args.svg_png).resolve()
@@ -385,18 +411,27 @@ def cmd_overlay(args: argparse.Namespace) -> int:
     svg_fg = _foreground_mask(svg_rgb, svg_a, svg_bg, tol=args.tol)
     crop_box = _parse_crop(args.crop, tw, th)
 
+    iou_reliable = True
+    color_match_pct = 100.0
+    shift_info = None
     if crop_box is not None:
-        # Scale crop box if user passed coordinates from a different canvas size? Keep exact preview coords
         x0, y0, cw, ch = crop_box
         ref_view = ref_rgb[y0 : y0 + ch, x0 : x0 + cw]
         svg_view = svg_rgb[y0 : y0 + ch, x0 : x0 + cw]
         c_bg = _sample_border_bg(ref_view)
         ref_mask_v = _foreground_mask(ref_view, ref_a[y0 : y0 + ch, x0 : x0 + cw], c_bg, tol=max(16.0, args.tol * 0.85))
         svg_mask_v = _foreground_mask(svg_view, svg_a[y0 : y0 + ch, x0 : x0 + cw], _sample_border_bg(svg_view), tol=max(16.0, args.tol * 0.85))
+        diff_px = np.max(np.abs(ref_view.astype(np.int16) - svg_view.astype(np.int16)), axis=2)
+        color_match_pct = float((diff_px <= 26).mean() * 100.0)
         rmse = float(np.sqrt(np.mean((ref_view.astype(np.float32) - svg_view.astype(np.float32)) ** 2)))
+        if ref_mask_v.mean() > 0.88 or svg_mask_v.mean() > 0.88:
+            iou_reliable = False
+        shift_info = _estimate_shift_hint(ref_view, svg_view)
     else:
         ref_view, svg_view = ref_rgb, svg_rgb
         ref_mask_v, svg_mask_v = ref_fg, svg_fg
+        diff_px = np.max(np.abs(ref_rgb.astype(np.int16) - svg_rgb.astype(np.int16)), axis=2)
+        color_match_pct = float((diff_px <= 26).mean() * 100.0)
         rmse = float(np.sqrt(np.mean((ref_rgb.astype(np.float32) - svg_rgb.astype(np.float32)) ** 2)))
 
     vw, vh = ref_view.shape[1], ref_view.shape[0]
@@ -427,11 +462,15 @@ def cmd_overlay(args: argparse.Namespace) -> int:
         sq = svg_mask_v[sl]
         if rq.size == 0:
             continue
-        miss = int((rq & ~sq).sum())
-        extra = int((sq & ~rq).sum())
-        err_ratio = (miss + extra) / float(max(1, rq.size)) * 100.0
-        if err_ratio > worst_q[1]:
+        if not iou_reliable:
+            err_ratio = float((diff_px[sl] > 26).mean() * 100.0)
+            action = "DETAIL/WARNA BELUM SAMA (rapikan bentuk & posisi di area ini)"
+        else:
+            miss = int((rq & ~sq).sum())
+            extra = int((sq & ~rq).sum())
+            err_ratio = (miss + extra) / float(max(1, rq.size)) * 100.0
             action = "KURANG LUAS (tambah/perbesar bentuk ke area ini)" if miss >= extra else "KELEBIHAN (kecilkan/rapikan bentuk dari area ini)"
+        if err_ratio > worst_q[1]:
             worst_q = (qname, err_ratio, action)
 
     # Build 3-panel visual image
@@ -443,35 +482,46 @@ def cmd_overlay(args: argparse.Namespace) -> int:
     sheet_w = pad * 4 + pw * 3
     sheet_h = hdr_h + label_h + ph + pad * 2
 
-    # Overlay image: 50% SVG blend + bright magenta edge + dashed bboxes
+    # Overlay image: 50% SVG blend + bright magenta edge (or mismatch highlight on multi-bg crops)
     ov_arr = (ref_view.astype(np.float32) * 0.55 + svg_view.astype(np.float32) * 0.45).clip(0, 255).astype(np.uint8)
-    edge = _edge_mask(svg_mask_v, thickness=max(1, vw // 260))
-    ov_arr[edge] = np.array([255, 0, 220], dtype=np.uint8)
+    if iou_reliable:
+        edge = _edge_mask(svg_mask_v, thickness=max(1, vw // 260))
+        ov_arr[edge] = np.array([255, 0, 220], dtype=np.uint8)
+    else:
+        edge = _edge_mask(diff_px > 28, thickness=1)
+        ov_arr[edge] = np.array([255, 0, 220], dtype=np.uint8)
     ov_im = Image.fromarray(ov_arr)
     ov_d = ImageDraw.Draw(ov_im)
-    box_w = max(1, vw // 280)
-    ov_d.rectangle([r_bb[0], r_bb[1], r_bb[0] + r_bb[2], r_bb[1] + r_bb[3]], outline=(255, 64, 64), width=box_w)
-    ov_d.rectangle([s_bb[0], s_bb[1], s_bb[0] + s_bb[2], s_bb[1] + s_bb[3]], outline=(0, 230, 255), width=box_w)
+    if iou_reliable:
+        box_w = max(1, vw // 280)
+        ov_d.rectangle([r_bb[0], r_bb[1], r_bb[0] + r_bb[2], r_bb[1] + r_bb[3]], outline=(255, 64, 64), width=box_w)
+        ov_d.rectangle([s_bb[0], s_bb[1], s_bb[0] + s_bb[2], s_bb[1] + s_bb[3]], outline=(0, 230, 255), width=box_w)
 
     sheet = Image.new("RGB", (sheet_w, sheet_h), (15, 23, 42))
     sd = ImageDraw.Draw(sheet)
     if crop_box is not None:
-        passed = (iou >= args.min_iou) and (rmse <= args.max_rmse)
+        if iou_reliable:
+            passed = (iou >= args.min_iou) and (rmse <= args.max_rmse)
+            metric_s = f"IoU={iou:.1f}% (min {args.min_iou:.0f}%) | MATCH={color_match_pct:.1f}%"
+        else:
+            passed = (color_match_pct >= args.min_iou) and (rmse <= args.max_rmse)
+            metric_s = f"IoU=N/A (multi-bg) | MATCH={color_match_pct:.1f}% (min {args.min_iou:.0f}%)"
         tag = f"ZOOM {args.step.upper()} [{crop_box[0]},{crop_box[1]},{crop_box[2]}x{crop_box[3]}]"
-        hdr_text = f"{tag} | IoU={iou:.1f}% (min {args.min_iou:.0f}%) | RMSE={rmse:.1f} (max {args.max_rmse:.0f}) | GATE: {'PASS' if passed else 'FIX'}"
+        hdr_text = f"{tag} | {metric_s} | RMSE={rmse:.1f} (max {args.max_rmse:.0f}) | GATE: {'PASS' if passed else 'FIX'}"
     else:
         passed = iou >= args.min_iou
         hdr_text = f"{args.step.upper()} | IoU={iou:.1f}% (min {args.min_iou:.0f}%) | dx={dx:+d}px dy={dy:+d}px dw={dw:+d}px dh={dh:+d}px | GATE: {'PASS' if passed else 'FIX'}"
     status = "PASS" if passed else "FIX"
     hdr_col = (22, 101, 52) if passed else (153, 27, 27)
     sd.rectangle([0, 0, sheet_w, hdr_h], fill=hdr_col)
-    sd.text((pad, 12), hdr_text, fill=(255, 255, 255), font=_load_font(17))
+    sd.text((pad, 12), hdr_text, fill=(255, 255, 255), font=_load_font(16))
 
     f_lbl = _load_font(15)
     res_mode = Image.Resampling.NEAREST if (crop_box is not None and max(vw, vh) < pw) else Image.Resampling.LANCZOS
+    mid_lbl = "2. OVERLAY (magenta=SVG edge, cyan=SVG bbox)" if iou_reliable else "2. OVERLAY (magenta=pixel mismatch)"
     panels = (
-        ("1. ORIGINAL REF (red=ref bbox)", Image.fromarray(ref_view)),
-        ("2. OVERLAY (magenta=SVG edge, cyan=SVG bbox)", ov_im),
+        ("1. ORIGINAL REF (red=ref bbox)" if iou_reliable else "1. ORIGINAL REF", Image.fromarray(ref_view)),
+        (mid_lbl, ov_im),
         ("3. SVG PREVIEW", Image.fromarray(svg_view)),
     )
     for i, (lbl, pim) in enumerate(panels):
@@ -485,16 +535,24 @@ def cmd_overlay(args: argparse.Namespace) -> int:
 
     print(f"[ok] Overlay QA: {out_p}")
     if crop_box is not None:
-        print(f"ZOOM_GATE: {status} (IoU={iou:.1f}% min={args.min_iou:.0f}%, RGB_RMSE={rmse:.1f} max={args.max_rmse:.0f})")
+        if iou_reliable:
+            print(f"ZOOM_GATE: {status} (IoU={iou:.1f}% min={args.min_iou:.0f}%, MATCH={color_match_pct:.1f}%, RGB_RMSE={rmse:.1f} max={args.max_rmse:.0f})")
+        else:
+            print(f"ZOOM_GATE: {status} (IoU=N/A multi-bg, MATCH={color_match_pct:.1f}% min={args.min_iou:.0f}%, RGB_RMSE={rmse:.1f} max={args.max_rmse:.0f})")
         if rmse > args.max_rmse:
             print(f"FIX_DETAIL: detail internal/warna/kurva dalam crop masih jauh dari asli (RMSE={rmse:.1f} > {args.max_rmse:.0f}) -> perhalus bentuk kurva & warna sesuai zoom grid!")
+        if shift_info is not None:
+            sdx, sdy, base_e, best_e = shift_info
+            if (abs(sdx) >= 3 or abs(sdy) >= 3) and (base_e - best_e) >= 4.0:
+                print(f"SHIFT_HINT: geser isi crop X={sdx:+d}px, Y={sdy:+d}px (estimasi RMSE {base_e:.1f} -> {best_e:.1f})")
     else:
         print(f"GATE: {status} (IoU={iou:.1f}%, min={args.min_iou:.0f}%)")
-    print(f"REF_BBOX: {list(r_bb)} | SVG_BBOX: {list(s_bb)}")
-    if abs(dx) > 12 or abs(dy) > 12 or abs(dw) > 20 or abs(dh) > 20:
-        print(f"FIX_BBOX: geser X={dx:+d}px, Y={dy:+d}px | ubah lebar={dw:+d}px, tinggi={dh:+d}px")
-    else:
-        print("FIX_BBOX: posisi dan ukuran bbox sudah rapat.")
+    if iou_reliable:
+        print(f"REF_BBOX: {list(r_bb)} | SVG_BBOX: {list(s_bb)}")
+        if abs(dx) > 12 or abs(dy) > 12 or abs(dw) > 20 or abs(dh) > 20:
+            print(f"FIX_BBOX: geser X={dx:+d}px, Y={dy:+d}px | ubah lebar={dw:+d}px, tinggi={dh:+d}px")
+        else:
+            print("FIX_BBOX: posisi dan ukuran bbox sudah rapat.")
     if worst_q[1] > 4.0:
         print(f"FIX_QUADRANT: area terburuk = {worst_q[0]} (err={worst_q[1]:.1f}%) -> {worst_q[2]}")
     return (1 if (args.strict and not passed) else 0)

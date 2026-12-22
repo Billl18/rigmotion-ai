@@ -60,7 +60,8 @@ Memuat `.svg` hasil Tahap 1 lewat `scene.mountSvg(svgPath)` sehingga tiap `<g id
 ---
 
 ## 4. Skill Teknis Opsional (`Skill/`)
-- **`Skill/ref_tracer_qa/SKILL.md`** — Panduan *reference ruler* & overlay IoU QA (`scripts/ref_blueprint.py`) untuk membuat flat character/prop SVG bersih minim node lewat blok-out bertahap (`v1` -> `v2` -> detail).
-- **`Skill/svg_designer/SKILL.md`** — Panduan desain `Rig-Ready SVG` dari gambar referensi (dekomposisi bagian bergerak, `g.limb`, penempatan `data-pivot`, teknik *tucking* sambungan sendi, dan QA pivot).
+- **`Skill/ref_tracer_qa/SKILL.md`** — Panduan *reference ruler* & overlay IoU/`MATCH`/`SHIFT_HINT` QA (`scripts/ref_blueprint.py`) untuk membuat SVG bersih minim node lewat blok-out bertahap (`v1` -> `v2` -> detail).
+- **`Skill/flat_character/SKILL.md`** — Prinsip konstruksi universal & adaptif karakter flat-vector (rasio diukur dari referensi, wajah di `local_frame`, tangan anti-cakar, penutup kepala 2 lapis, sendi adaptif).
+- **`Skill/svg_designer/SKILL.md`** — Panduan desain `Rig-Ready SVG` dari gambar referensi (dekomposisi bagian bergerak, `g.limb`, `local_frame`, penempatan `data-pivot`, teknik *tucking* sambungan sendi, dan QA pivot).
 - **`Skill/motion_conceptor/SKILL.md`** — Panduan Motion Director untuk menyusun kontrak `motion_concept.txt` (`[SPEC]`, `[RIG MAP]`, `[BEAT SHEET]`, `[SECONDARY & SAFETY]`) sebelum membuat kode animasi.
 - **`Skill/svg_animator/SKILL.md`** — Panduan koreografi animasi (Parent–Child, `sequence`, `followPath`, `trimPath`, kamera, secondary motion, loop mulus, audit kontinuitas, dan QA contact sheet).

@@ -100,7 +100,8 @@ Global IoU sering tertipu oleh kotak/bidang besar. Pilih **2–3 kotak area ters
    ```bash
    python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/v2_preview.png --crop x,y,w,h --out scratch/zoom_qa_1.png --step area1 --min-iou 78 --max-rmse 28
    ```
-3. Buka `scratch/zoom_qa_1.png` lewat `read_file`. Jika tertulis **`ZOOM_GATE: FIX`** (baik karena `IoU` rendah **atau** `RGB_RMSE > 28`), perbaiki detail/kurva area itu dan ulangi hingga **`ZOOM_GATE: PASS`** atau sudah jelas rapi!
+3. Buka `scratch/zoom_qa_1.png` lewat `read_file`. Jika tertulis **`ZOOM_GATE: FIX`** (baik karena `IoU`/`MATCH` rendah **atau** `RGB_RMSE > 28`), ikuti baris **`SHIFT_HINT`** (jika muncul) untuk menggeser tepat ke posisi asli, perbaiki detail/kurva area itu, dan ulangi hingga **`ZOOM_GATE: PASS`** atau sudah jelas rapi!
+*(Catatan: jika crop memuat karakter, aktifkan juga **`Skill/flat_character/SKILL.md`** untuk cek wajah `local_frame`, tangan anti-cakar, dan rambut/hijab 2 lapis.)*
 
 ### Langkah 6 — Detail, Cel-Shading, Final & Progression Strip
 **Baru lakukan ini SETELAH siluet global & zoom crop lulus:**

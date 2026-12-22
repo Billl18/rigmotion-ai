@@ -102,50 +102,97 @@ async function main() {
       ctx.restore();
     }
 
-    // Draw pivot crosshairs & labels (stagger Y if nearby labels collide)
-    ctx.font = 'bold 16px sans-serif';
+    // Draw pivot crosshairs: inline labels for small rigs (<= 8), numbered pins + legend footer for crowded rigs
+    const useLegend = pivots.length > 8;
+    const cols = 4;
+    const rowH = 26;
+    const legendRows = useLegend ? Math.ceil(pivots.length / cols) : 0;
+    const legendH = useLegend ? legendRows * rowH + 28 : 0;
+
+    const outCanvas = useLegend ? createCanvas(w, h + legendH) : canvas;
+    const octx = useLegend ? outCanvas.getContext('2d') : ctx;
+    if (useLegend) {
+      octx.drawImage(canvas, 0, 0);
+    }
+
+    octx.font = 'bold 14px sans-serif';
     const placedLabels = [];
-    for (const p of pivots) {
+    for (let i = 0; i < pivots.length; i++) {
+      const p = pivots[i];
       const px = p.x * sx;
       const py = p.y * sy;
-      ctx.save();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(px, py, 9, 0, Math.PI * 2);
-      ctx.stroke();
+      octx.save();
+      octx.strokeStyle = '#ffffff';
+      octx.lineWidth = 4;
+      octx.beginPath();
+      octx.arc(px, py, useLegend ? 11 : 9, 0, Math.PI * 2);
+      octx.stroke();
 
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.arc(px, py, 6, 0, Math.PI * 2);
-      ctx.fill();
+      octx.strokeStyle = '#ef4444';
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.moveTo(px - 15, py);
+      octx.lineTo(px + 15, py);
+      octx.moveTo(px, py - 15);
+      octx.lineTo(px, py + 15);
+      octx.stroke();
 
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px - 14, py);
-      ctx.lineTo(px + 14, py);
-      ctx.moveTo(px, py - 14);
-      ctx.lineTo(px, py + 14);
-      ctx.stroke();
+      octx.fillStyle = '#ef4444';
+      octx.beginPath();
+      octx.arc(px, py, useLegend ? 10 : 6, 0, Math.PI * 2);
+      octx.fill();
 
-      const label = `${p.id} (${Math.round(p.x)},${Math.round(p.y)})`;
-      const tw = ctx.measureText(label).width;
-      const lx = Math.min(w - tw - 16, Math.max(8, px + 12));
-      let ly = Math.max(26, py - 10);
-      while (placedLabels.some((b) => lx < b.x + b.w && lx + tw + 10 > b.x && Math.abs(ly - b.y) < 24)) {
-        ly += 25;
+      if (useLegend) {
+        const num = String(i + 1);
+        octx.fillStyle = '#ffffff';
+        octx.font = 'bold 11px sans-serif';
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillText(num, px, py + 0.5);
+      } else {
+        const label = `${p.id} (${Math.round(p.x)},${Math.round(p.y)})`;
+        const tw = octx.measureText(label).width;
+        const lx = Math.min(w - tw - 16, Math.max(8, px + 12));
+        let ly = Math.max(26, py - 10);
+        while (placedLabels.some((b) => lx < b.x + b.w && lx + tw + 10 > b.x && Math.abs(ly - b.y) < 24)) {
+          ly += 25;
+        }
+        placedLabels.push({ x: lx - 5, y: ly, w: tw + 10 });
+        octx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        octx.fillRect(lx - 5, ly - 16, tw + 10, 22);
+        octx.fillStyle = '#f8fafc';
+        octx.fillText(label, lx, ly);
       }
-      placedLabels.push({ x: lx - 5, y: ly, w: tw + 10 });
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-      ctx.fillRect(lx - 5, ly - 16, tw + 10, 22);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(label, lx, ly);
-      ctx.restore();
+      octx.restore();
+    }
+
+    if (useLegend) {
+      octx.fillStyle = '#0f172a';
+      octx.fillRect(0, h, w, legendH);
+      const colW = (w - 24) / cols;
+      octx.font = 'bold 13px sans-serif';
+      octx.textBaseline = 'middle';
+      for (let i = 0; i < pivots.length; i++) {
+        const p = pivots[i];
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        const bx = 14 + c * colW;
+        const by = h + 22 + r * rowH;
+        octx.fillStyle = '#ef4444';
+        octx.beginPath();
+        octx.arc(bx + 9, by, 9, 0, Math.PI * 2);
+        octx.fill();
+        octx.fillStyle = '#ffffff';
+        octx.textAlign = 'center';
+        octx.fillText(String(i + 1), bx + 9, by + 0.5);
+        octx.textAlign = 'left';
+        octx.fillStyle = '#f8fafc';
+        octx.fillText(`${p.id} (${Math.round(p.x)},${Math.round(p.y)})`, bx + 24, by + 0.5);
+      }
     }
 
     fs.mkdirSync(path.dirname(path.resolve(args.qa)), { recursive: true });
-    fs.writeFileSync(args.qa, canvas.toBuffer('image/png'));
+    fs.writeFileSync(args.qa, outCanvas.toBuffer('image/png'));
     console.log(`[ok] Rig QA PNG (${pivots.length} pivots, ${paths.length} motion paths): ${args.qa}`);
   }
 }
