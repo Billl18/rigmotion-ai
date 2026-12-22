@@ -24,7 +24,9 @@ Menghasilkan 1 file `.svg` bersih dengan hirarki `<g id="..." data-pivot="cx,cy"
 - Opsional penggaris gambar referensi & QA siluet (**tanpa** menempel node auto-trace sampah):
   ```bash
   python3 scripts/ref_blueprint.py --analyze <ref_img> --width 1920 --height 1080 --grid scratch/ref_grid.png --json scratch/ref_blueprint.json --ref-canvas scratch/ref_canvas.png
+  python3 scripts/ref_blueprint.py --analyze <ref_img> --width 1280 --height 720 --crop x,y,w,h --grid scratch/zoom_grid.png --hint-curves
   python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/v1_preview.png --out scratch/qa_v1.png --step v1 --min-iou 75
+  python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/v2_preview.png --crop x,y,w,h --out scratch/zoom_qa_1.png --step area1 --min-iou 78 --max-rmse 28
   python3 scripts/ref_blueprint.py --progression --ref scratch/ref_canvas.png --steps scratch/v1_preview.png scratch/v2_preview.png --final scratch/<slug>_preview.png --out scratch/<slug>_qa_progression.png
   ```
 - Tulis skrip Python memakai `scripts/rig_svg_kit.py` (`RigScene`, `RigGroup`, `PathBuilder`, termasuk `limb(x1, y1, x2, y2, r1, r2)` untuk kapsul sendi anti-putus), lalu jalankan:

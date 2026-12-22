@@ -34,7 +34,9 @@ jobs:
           node --check scripts/svg_to_png.mjs
           python3 scripts/run_rig_svg.py examples/smoke_rig_job.py --out output/smoke.svg --preview scratch/smoke_prev.png --qa scratch/smoke_qa.png
           python3 scripts/ref_blueprint.py --analyze scratch/smoke_prev.png --width 1280 --height 720 --grid scratch/ref_grid.png --json scratch/ref_blueprint.json --ref-canvas scratch/ref_canvas.png
+          python3 scripts/ref_blueprint.py --analyze scratch/smoke_prev.png --width 1280 --height 720 --crop 80,480,180,140 --grid scratch/zoom_grid.png --hint-curves
           python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/smoke_prev.png --out scratch/qa_v1.png --step v1 --min-iou 90 --strict
+          python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/smoke_prev.png --crop 80,480,180,140 --out scratch/zoom_qa.png --step z1 --min-iou 90 --max-rmse 20 --strict
           python3 scripts/ref_blueprint.py --progression --ref scratch/ref_canvas.png --steps scratch/smoke_prev.png --final scratch/smoke_prev.png --out scratch/qa_prog.png
           node scripts/audit_rig_anim.mjs examples/smoke_anim_job.js --samples 120
           node scripts/render_anim.mjs examples/smoke_anim_job.js --preview scratch/smoke_sheet.png --out output/smoke.mp4 --fps 30

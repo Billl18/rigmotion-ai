@@ -4,12 +4,13 @@ Pure-Python reference ruler & silhouette QA helper for RigMotion Stage 1.
 Uses ONLY Pillow + numpy (zero heavy/browser dependencies, zero traced SVG junk!).
 
 Modes:
-  1) --analyze <ref_img> --width 1920 --height 1080 --grid scratch/ref_grid.png --json scratch/ref_blueprint.json [--ref-canvas scratch/ref_canvas.png]
+  1) --analyze <ref_img> --width 1920 --height 1080 --grid scratch/ref_grid.png --json scratch/ref_blueprint.json [--ref-canvas scratch/ref_canvas.png] [--crop x,y,w,h] [--hint-curves]
      -> Samples border BG, foreground bbox, dominant palette hex + region bboxes, and renders numbered coordinate grid.
+     -> With --crop x,y,w,h: magnifies a small detail region with TRUE CANVAS coordinates (fine 20-50px grid) + optional --hint-curves (6-12 anchor points).
 
-  2) --overlay --ref <ref_img_or_canvas> --svg-png <preview.png> --out scratch/qa_v1.png [--step v1] [--min-iou 75] [--tol 26]
+  2) --overlay --ref <ref_img_or_canvas> --svg-png <preview.png> --out scratch/qa_v1.png [--step v1] [--min-iou 75] [--tol 26] [--crop x,y,w,h] [--max-rmse 28]
      -> Renders 3-panel diagnostic (ORIGINAL | 50% SVG + MAGENTA EDGE OVERLAY | SVG PREVIEW)
-        and prints objective IoU%, bbox delta (dx/dy/dw/dh), worst quadrant, and exact FIX directives.
+        and prints objective IoU%, local RGB RMSE (when --crop is used), bbox delta, worst quadrant, and exact FIX directives.
 
   3) --progression --ref <ref_img> --steps v1.png v2.png ... --final <final.png> --out scratch/qa_progression.png
      -> Builds horizontal visual history strip (ORIGINAL -> v1 -> v2 -> ... -> FINAL).
@@ -158,6 +159,88 @@ def _draw_grid(rgb: np.ndarray, out_path: Path, step_minor: int = 100, step_majo
     merged.save(out_path)
 
 
+def _parse_crop(crop_str: str, w: int, h: int) -> tuple[int, int, int, int] | None:
+    if not crop_str:
+        return None
+    parts = [int(round(float(t.strip()))) for t in crop_str.split(",") if t.strip()]
+    if len(parts) != 4:
+        raise ValueError("--crop must be 'x,y,w,h'")
+    x, y, cw, ch = parts
+    x0 = max(0, min(w - 2, x))
+    y0 = max(0, min(h - 2, y))
+    x1 = max(x0 + 2, min(w, x + cw))
+    y1 = max(y0 + 2, min(h, y + ch))
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _draw_zoom_grid(crop_rgb: np.ndarray, crop_box: tuple[int, int, int, int], out_path: Path) -> None:
+    x0, y0, cw, ch = crop_box
+    scale = max(2, min(5, int(round(900 / max(cw, ch)))))
+    zw, zh = cw * scale, ch * scale
+    im = Image.fromarray(crop_rgb).resize((zw, zh), Image.Resampling.NEAREST).convert("RGBA")
+    overlay = Image.new("RGBA", (zw, zh), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    step = 10 if max(cw, ch) <= 140 else (20 if max(cw, ch) <= 320 else 40)
+    maj = step * 2
+    font = _load_font(15)
+
+    first_x = ((x0 + step - 1) // step) * step
+    for gx in range(first_x, x0 + cw, step):
+        lx = (gx - x0) * scale
+        is_maj = (gx % maj == 0)
+        draw.line([(lx, 0), (lx, zh)], fill=(0, 190, 255, 165 if is_maj else 80), width=2 if is_maj else 1)
+        if is_maj:
+            draw.rectangle([lx + 2, 2, lx + 48, 22], fill=(15, 23, 42, 215))
+            draw.text((lx + 5, 3), str(gx), fill=(255, 255, 255, 255), font=font)
+
+    first_y = ((y0 + step - 1) // step) * step
+    for gy in range(first_y, y0 + ch, step):
+        ly = (gy - y0) * scale
+        is_maj = (gy % maj == 0)
+        draw.line([(0, ly), (zw, ly)], fill=(0, 190, 255, 165 if is_maj else 80), width=2 if is_maj else 1)
+        if is_maj and ly > 20:
+            draw.rectangle([2, ly + 2, 48, ly + 22], fill=(15, 23, 42, 215))
+            draw.text((5, ly + 3), str(gy), fill=(255, 255, 255, 255), font=font)
+
+    merged = Image.alpha_composite(im, overlay).convert("RGB")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    merged.save(out_path)
+
+
+def _extract_curve_hints(crop_rgb: np.ndarray, crop_mask: np.ndarray, crop_box: tuple[int, int, int, int], max_contours: int = 4) -> list[dict]:
+    """Return minimal simplified anchor-point hints (6-12 pts in TRUE CANVAS coords) if OpenCV is installed."""
+    try:
+        import cv2  # type: ignore
+    except Exception:
+        return []
+    x0, y0, _, _ = crop_box
+    m8 = (crop_mask.astype(np.uint8)) * 255
+    contours, _ = cv2.findContours(m8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    contours = sorted(contours, key=cv2.contourArea, reverse=True)
+    hints: list[dict] = []
+    for cnt in contours:
+        area = float(cv2.contourArea(cnt))
+        if area < 45.0:
+            continue
+        peri = float(cv2.arcLength(cnt, True))
+        eps = max(1.8, peri * 0.022)
+        approx = cv2.approxPolyDP(cnt, eps, True)
+        # Re-adjust epsilon slightly so point count stays clean (<= 14 anchors)
+        while len(approx) > 14 and eps < peri * 0.15:
+            eps *= 1.35
+            approx = cv2.approxPolyDP(cnt, eps, True)
+        pts = [[int(pt[0][0] + x0), int(pt[0][1] + y0)] for pt in approx]
+        if len(pts) < 3:
+            continue
+        mask_c = np.zeros(crop_mask.shape, dtype=np.uint8)
+        cv2.drawContours(mask_c, [cnt], -1, 255, -1)
+        med = np.median(crop_rgb[mask_c > 0], axis=0)
+        hints.append({"area": int(round(area)), "hex": _hex(med), "smooth_poly_pts": pts})
+        if len(hints) >= max_contours:
+            break
+    return hints
+
+
 def cmd_analyze(args: argparse.Namespace) -> int:
     ref_p = Path(args.analyze).resolve()
     if not ref_p.is_file():
@@ -166,6 +249,42 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
     w, h = int(args.width), int(args.height)
     rgb, alpha, bg_rgb = _load_rgba_on_bg(ref_p, w, h)
+    crop_box = _parse_crop(args.crop, w, h)
+
+    if crop_box is not None:
+        x0, y0, cw, ch = crop_box
+        c_rgb = rgb[y0 : y0 + ch, x0 : x0 + cw]
+        c_alpha = alpha[y0 : y0 + ch, x0 : x0 + cw]
+        c_bg = _sample_border_bg(c_rgb)
+        c_fg = _foreground_mask(c_rgb, c_alpha, c_bg, tol=max(16.0, args.tol * 0.85))
+        grid_out = Path(args.grid or "scratch/zoom_grid.png").resolve()
+        _draw_zoom_grid(c_rgb, crop_box, grid_out)
+        hints = _extract_curve_hints(c_rgb, c_fg, crop_box) if args.hint_curves else []
+        # Local dominant palette
+        q_quant = Image.fromarray(c_rgb).quantize(colors=8, method=Image.Quantize.MEDIANCUT)
+        q_idx = np.asarray(q_quant)
+        pal_raw = q_quant.getpalette() or []
+        fg_total = max(1, int(c_fg.sum()))
+        local_pal = []
+        if c_fg.any():
+            for idx in np.unique(q_idx[c_fg]):
+                sub = (q_idx == idx) & c_fg
+                pct = int(sub.sum()) / fg_total * 100.0
+                if pct < 2.0:
+                    continue
+                r, g, b = pal_raw[idx * 3 : idx * 3 + 3]
+                local_pal.append({"hex": _hex((r, g, b)), "pct": round(pct, 1)})
+            local_pal.sort(key=lambda d: d["pct"], reverse=True)
+        print(f"[ok] Zoom Grid (true canvas coords): {grid_out}")
+        print(f"CROP_BOX: [{x0}, {y0}, {cw}, {ch}] | LOCAL_BG: {_hex(np.round(c_bg))}")
+        print("LOCAL_PALETTE:", ", ".join(f"{p['hex']}({p['pct']:.0f}%)" for p in local_pal[:6]))
+        if hints:
+            print("CURVE_HINTS (ruler anchors ONLY — wrap with smooth_poly, NOT raw trace):")
+            for i, hn in enumerate(hints, start=1):
+                print(f"  Contour {i} ({hn['hex']}, area={hn['area']}px, {len(hn['smooth_poly_pts'])} pts): {hn['smooth_poly_pts']}")
+        elif args.hint_curves:
+            print("CURVE_HINTS: (no OpenCV contours found or cv2 unavailable; read fine zoom grid manually)")
+        return 0
     fg = _foreground_mask(rgb, alpha, bg_rgb, tol=args.tol)
     bbox = _bbox_from_mask(fg)
 
@@ -264,13 +383,29 @@ def cmd_overlay(args: argparse.Namespace) -> int:
 
     ref_fg = _foreground_mask(ref_rgb, ref_a, ref_bg, tol=args.tol)
     svg_fg = _foreground_mask(svg_rgb, svg_a, svg_bg, tol=args.tol)
+    crop_box = _parse_crop(args.crop, tw, th)
 
-    inter = int((ref_fg & svg_fg).sum())
-    union = int((ref_fg | svg_fg).sum())
+    if crop_box is not None:
+        # Scale crop box if user passed coordinates from a different canvas size? Keep exact preview coords
+        x0, y0, cw, ch = crop_box
+        ref_view = ref_rgb[y0 : y0 + ch, x0 : x0 + cw]
+        svg_view = svg_rgb[y0 : y0 + ch, x0 : x0 + cw]
+        c_bg = _sample_border_bg(ref_view)
+        ref_mask_v = _foreground_mask(ref_view, ref_a[y0 : y0 + ch, x0 : x0 + cw], c_bg, tol=max(16.0, args.tol * 0.85))
+        svg_mask_v = _foreground_mask(svg_view, svg_a[y0 : y0 + ch, x0 : x0 + cw], _sample_border_bg(svg_view), tol=max(16.0, args.tol * 0.85))
+        rmse = float(np.sqrt(np.mean((ref_view.astype(np.float32) - svg_view.astype(np.float32)) ** 2)))
+    else:
+        ref_view, svg_view = ref_rgb, svg_rgb
+        ref_mask_v, svg_mask_v = ref_fg, svg_fg
+        rmse = float(np.sqrt(np.mean((ref_rgb.astype(np.float32) - svg_rgb.astype(np.float32)) ** 2)))
+
+    vw, vh = ref_view.shape[1], ref_view.shape[0]
+    inter = int((ref_mask_v & svg_mask_v).sum())
+    union = int((ref_mask_v | svg_mask_v).sum())
     iou = (inter / max(1, union)) * 100.0
 
-    r_bb = _bbox_from_mask(ref_fg) or (0, 0, tw, th)
-    s_bb = _bbox_from_mask(svg_fg) or (0, 0, tw, th)
+    r_bb = _bbox_from_mask(ref_mask_v) or (0, 0, vw, vh)
+    s_bb = _bbox_from_mask(svg_mask_v) or (0, 0, vw, vh)
     r_cx, r_cy = r_bb[0] + r_bb[2] / 2.0, r_bb[1] + r_bb[3] / 2.0
     s_cx, s_cy = s_bb[0] + s_bb[2] / 2.0, s_bb[1] + s_bb[3] / 2.0
     dx = int(round(r_cx - s_cx))
@@ -288,8 +423,8 @@ def cmd_overlay(args: argparse.Namespace) -> int:
     )
     worst_q = ("-", 0.0, "")
     for qname, sl in quad_defs:
-        rq = ref_fg[sl]
-        sq = svg_fg[sl]
+        rq = ref_mask_v[sl]
+        sq = svg_mask_v[sl]
         if rq.size == 0:
             continue
         miss = int((rq & ~sq).sum())
@@ -300,8 +435,8 @@ def cmd_overlay(args: argparse.Namespace) -> int:
             worst_q = (qname, err_ratio, action)
 
     # Build 3-panel visual image
-    pw = min(640, tw)
-    ph = max(120, int(round(pw * th / max(1, tw))))
+    pw = 520 if crop_box is not None else min(640, vw)
+    ph = max(160, min(560, int(round(pw * vh / max(1, vw)))))
     pad = 14
     hdr_h = 44
     label_h = 26
@@ -309,44 +444,52 @@ def cmd_overlay(args: argparse.Namespace) -> int:
     sheet_h = hdr_h + label_h + ph + pad * 2
 
     # Overlay image: 50% SVG blend + bright magenta edge + dashed bboxes
-    ov_arr = (ref_rgb.astype(np.float32) * 0.55 + svg_rgb.astype(np.float32) * 0.45).clip(0, 255).astype(np.uint8)
-    edge = _edge_mask(svg_fg, thickness=max(2, tw // 420))
+    ov_arr = (ref_view.astype(np.float32) * 0.55 + svg_view.astype(np.float32) * 0.45).clip(0, 255).astype(np.uint8)
+    edge = _edge_mask(svg_mask_v, thickness=max(1, vw // 260))
     ov_arr[edge] = np.array([255, 0, 220], dtype=np.uint8)
     ov_im = Image.fromarray(ov_arr)
     ov_d = ImageDraw.Draw(ov_im)
-    ov_d.rectangle([r_bb[0], r_bb[1], r_bb[0] + r_bb[2], r_bb[1] + r_bb[3]], outline=(255, 64, 64), width=max(2, tw // 450))
-    ov_d.rectangle([s_bb[0], s_bb[1], s_bb[0] + s_bb[2], s_bb[1] + s_bb[3]], outline=(0, 230, 255), width=max(2, tw // 450))
+    box_w = max(1, vw // 280)
+    ov_d.rectangle([r_bb[0], r_bb[1], r_bb[0] + r_bb[2], r_bb[1] + r_bb[3]], outline=(255, 64, 64), width=box_w)
+    ov_d.rectangle([s_bb[0], s_bb[1], s_bb[0] + s_bb[2], s_bb[1] + s_bb[3]], outline=(0, 230, 255), width=box_w)
 
     sheet = Image.new("RGB", (sheet_w, sheet_h), (15, 23, 42))
     sd = ImageDraw.Draw(sheet)
-    passed = iou >= args.min_iou
+    if crop_box is not None:
+        passed = (iou >= args.min_iou) and (rmse <= args.max_rmse)
+        tag = f"ZOOM {args.step.upper()} [{crop_box[0]},{crop_box[1]},{crop_box[2]}x{crop_box[3]}]"
+        hdr_text = f"{tag} | IoU={iou:.1f}% (min {args.min_iou:.0f}%) | RMSE={rmse:.1f} (max {args.max_rmse:.0f}) | GATE: {'PASS' if passed else 'FIX'}"
+    else:
+        passed = iou >= args.min_iou
+        hdr_text = f"{args.step.upper()} | IoU={iou:.1f}% (min {args.min_iou:.0f}%) | dx={dx:+d}px dy={dy:+d}px dw={dw:+d}px dh={dh:+d}px | GATE: {'PASS' if passed else 'FIX'}"
     status = "PASS" if passed else "FIX"
     hdr_col = (22, 101, 52) if passed else (153, 27, 27)
     sd.rectangle([0, 0, sheet_w, hdr_h], fill=hdr_col)
-    sd.text(
-        (pad, 12),
-        f"{args.step.upper()} | IoU={iou:.1f}% (min {args.min_iou:.0f}%) | dx={dx:+d}px dy={dy:+d}px dw={dw:+d}px dh={dh:+d}px | GATE: {status}",
-        fill=(255, 255, 255),
-        font=_load_font(18),
-    )
+    sd.text((pad, 12), hdr_text, fill=(255, 255, 255), font=_load_font(17))
 
     f_lbl = _load_font(15)
+    res_mode = Image.Resampling.NEAREST if (crop_box is not None and max(vw, vh) < pw) else Image.Resampling.LANCZOS
     panels = (
-        ("1. ORIGINAL REF (red=ref bbox)", Image.fromarray(ref_rgb)),
+        ("1. ORIGINAL REF (red=ref bbox)", Image.fromarray(ref_view)),
         ("2. OVERLAY (magenta=SVG edge, cyan=SVG bbox)", ov_im),
-        ("3. SVG PREVIEW", Image.fromarray(svg_rgb)),
+        ("3. SVG PREVIEW", Image.fromarray(svg_view)),
     )
     for i, (lbl, pim) in enumerate(panels):
         px = pad + i * (pw + pad)
         py = hdr_h + pad
         sd.text((px, py), lbl, fill=(226, 232, 240), font=f_lbl)
-        sheet.paste(pim.resize((pw, ph), Image.Resampling.LANCZOS), (px, py + label_h))
+        sheet.paste(pim.resize((pw, ph), res_mode), (px, py + label_h))
 
     out_p.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_p)
 
     print(f"[ok] Overlay QA: {out_p}")
-    print(f"GATE: {status} (IoU={iou:.1f}%, min={args.min_iou:.0f}%)")
+    if crop_box is not None:
+        print(f"ZOOM_GATE: {status} (IoU={iou:.1f}% min={args.min_iou:.0f}%, RGB_RMSE={rmse:.1f} max={args.max_rmse:.0f})")
+        if rmse > args.max_rmse:
+            print(f"FIX_DETAIL: detail internal/warna/kurva dalam crop masih jauh dari asli (RMSE={rmse:.1f} > {args.max_rmse:.0f}) -> perhalus bentuk kurva & warna sesuai zoom grid!")
+    else:
+        print(f"GATE: {status} (IoU={iou:.1f}%, min={args.min_iou:.0f}%)")
     print(f"REF_BBOX: {list(r_bb)} | SVG_BBOX: {list(s_bb)}")
     if abs(dx) > 12 or abs(dy) > 12 or abs(dw) > 20 or abs(dh) > 20:
         print(f"FIX_BBOX: geser X={dx:+d}px, Y={dy:+d}px | ubah lebar={dw:+d}px, tinggi={dh:+d}px")
@@ -416,6 +559,9 @@ def main() -> int:
     p.add_argument("--out", default="scratch/qa_v1.png")
     p.add_argument("--step", default="v1")
     p.add_argument("--min-iou", type=float, default=75.0)
+    p.add_argument("--max-rmse", type=float, default=28.0)
+    p.add_argument("--crop", default="", help="Optional 'x,y,w,h' zoom crop in canvas/preview coordinates.")
+    p.add_argument("--hint-curves", action="store_true", help="Print minimal Douglas-Peucker anchor hints for --crop.")
     p.add_argument("--strict", action="store_true")
 
     p.add_argument("--steps", nargs="*", default=[])

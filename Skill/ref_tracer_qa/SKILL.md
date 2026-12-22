@@ -8,10 +8,13 @@ description: Skill opsional untuk mengubah gambar referensi (terutama flat chara
 Gunakan skill ini ketika membuat **Rig-Ready SVG dari gambar referensi** (khususnya karakter flat design atau objek berlapis) agar proporsi, warna, dan kontur **presisi** tanpa node sampah dari auto-trace.
 
 ## ATURAN KERAS (DILARANG)
-1. **DILARANG menempel path auto-trace (VTracer/Potrace) ke SVG** — `ref_blueprint.py` hanya jadi **penggaris angka** (`bbox`, `hex`, `grid`).
-2. **DILARANG menebak warna `#HEX` atau posisi `(x, y)`** — wajib salin dari output `ref_blueprint.py` dan `scratch/ref_grid.png`.
-3. **DILARANG langsung menggambar detail kecil / shading sebelum siluet lulus `GATE: PASS`!**
-4. **DILARANG menggambar lengan/kaki sebagai 1 kotak kaku** — gunakan `g.limb(x1, y1, x2, y2, r1, r2, fill=...)` dengan `pivot=(x1, y1)`.
+1. **DILARANG menjalankan `rm -rf`** (termasuk membersihkan cache npm) — dapat memicu peringatan keamanan dan mengganggu eksekusi.
+2. **DILARANG menempel path auto-trace (VTracer/Potrace) ke SVG** — `ref_blueprint.py` hanya jadi **penggaris angka** (`bbox`, `hex`, `grid`, dan `smooth_poly_pts` 6–14 titik).
+3. **DILARANG menebak warna `#HEX` atau posisi `(x, y)`** — wajib salin dari output `ref_blueprint.py` dan `scratch/ref_grid.png`.
+4. **DILARANG langsung berhenti hanya karena `IoU` global tinggi!** — wajib zoom `--crop` ke minimal **2–3 area paling rumit/meliuk** (karakter/wajah/tangan, ikon kecil, garis lengkung).
+5. **DILARANG menggambar elemen melengkung dengan garis lurus kaku:**
+   - Lengan, kaki, dan jari/tangan → wajib pakai `g.limb(x1, y1, x2, y2, r1, r2, fill=...)` atau `smooth_poly` membulat (JANGAN `L` segitiga lancip!).
+   - Kacamata, cincin, lengkungan kerah/lipatan, atau tali melengkung → wajib `ellipse`/`circle`/`C`/`smooth_poly` (JANGAN `<rect rx="5">` kotak atau `L ... L ... L` patah!).
 
 ---
 
@@ -76,9 +79,22 @@ python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-pn
 - Render ulang sebagai `scratch/v2_preview.png` lalu jalankan `--overlay` menjadi `scratch/qa_v2.png` (`--step v2`).
 - Ulangi maksimal 3 putaran sampai **`GATE: PASS`** (atau deviasi sangat kecil dan siluet terlihat rapi).
 
+### Langkah 5.5 — Zoom Crop QA (Wajib untuk Kurva Meliuk, Ikon Kecil & Karakter!)
+Global IoU sering tertipu oleh kotak/bidang besar. Pilih **2–3 kotak area tersulit** `(x, y, w, h)` **sesuai koordinat ukuran preview `1280×720`** (gunakan `--width 1280 --height 720` saat zoom agar koordinat 1:1!):
+1. Tampilkan zoom grid + hint kurva minimalis:
+   ```bash
+   python3 scripts/ref_blueprint.py --analyze <path_gambar_ref> --width 1280 --height 720 --crop x,y,w,h --grid scratch/zoom_grid_1.png --hint-curves
+   ```
+   Buka `scratch/zoom_grid_1.png` lewat `read_file` dan baca baris `CURVE_HINTS` (gunakan `smooth_poly_pts` hanya sebagai patokan anchor `PathBuilder.smooth_poly(...)`!).
+2. Jalankan perbandingan zoom + skor lokal `IoU` & `RGB_RMSE`:
+   ```bash
+   python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/v2_preview.png --crop x,y,w,h --out scratch/zoom_qa_1.png --step area1 --min-iou 78 --max-rmse 28
+   ```
+3. Buka `scratch/zoom_qa_1.png` lewat `read_file`. Jika tertulis **`ZOOM_GATE: FIX`** (baik karena `IoU` rendah **atau** `RGB_RMSE > 28`), perbaiki detail/kurva area itu dan ulangi hingga **`ZOOM_GATE: PASS`** atau sudah jelas rapi!
+
 ### Langkah 6 — Detail, Cel-Shading, Final & Progression Strip
-**Baru lakukan ini SETELAH siluet `GATE: PASS`:**
-1. Tambahkan detail bersih (rambut `smooth_poly` `6–10` titik, mata/alis/mulut dalam `<g id="face">` atau `<g id="eyes">`, kerah, sepatu, serta **1 lapis cel-shading** memakai `scene.clip_path(...)`).
+**Baru lakukan ini SETELAH siluet global & zoom crop lulus:**
+1. Tambahkan detail bersih (rambut `smooth_poly` 6–10 titik, mata/alis/mulut dalam `<g id="face">` atau `<g id="eyes">`, kacamata/ikon lengkung halus, jari/tangan membulat, kerah `smooth_poly`, sepatu, serta **1 lapis cel-shading** memakai `scene.clip_path(...)`).
 2. Pastikan pangkal setiap lengan/kaki/kepala menumpuk halus (*joint tucking*) di dalam badan induknya.
 3. Render final:
    ```bash
