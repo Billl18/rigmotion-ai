@@ -22,6 +22,7 @@ Saat bagian berputar di Tahap 2 (`rotation`), ujung sambungan tidak boleh terlih
 - Susun urutan `<g>` dari belakang ke depan (mis. `arm_back` -> `body` -> `head` -> `arm_front`) agar tumpang-tindih natural.
 
 ## 3. Kualitas Visual Vektor (`scripts/rig_svg_kit.py`)
+- **Objek / koin / ikon / tag / kartu yang MIRING wajib pakai `local_frame(...)`:** buat `g = scene.group('coin', pivot=(cx, cy))`, lalu `f = g.local_frame(cx, cy, rotate=deg, scale_x=..., scale_y=...)` dan gambar bentuknya **lurus simetris `0°` di `(0, 0)`** (100% pure vector, tanpa campur PNG!). Gunakan juga `g.star(...)`, `g.heart(...)`, dan `g.cart_icon(...)` untuk ikon simetris bersih.
 - Gunakan **`g.limb(x1, y1, x2, y2, r1, r2, fill=...)`** (kapsul tirus berujung bulat berpusat tepat di sendi) untuk lengan, kaki, atau batang berengsel agar tidak pernah bolong/putus saat diputar.
 - Gunakan `PathBuilder.smooth_poly(pts, closed=True)` (6–10 titik anchor saja agar kurva mulus minim node) untuk siluet organik seperti rambut, pakaian, atau prop.
 - Manfaatkan `scene.linear_grad(...)`, `scene.radial_grad(...)`, `clip_rect`/`clip_path` (1 lapis cel-shading bersih), dan `opacity` untuk kedalaman modern.

@@ -150,6 +150,7 @@ class RigGroup:
         opacity: float = 1.0,
         clip_path: str | None = None,
         role: str = "",
+        transform: str | None = None,
     ) -> None:
         self.id = str(group_id).strip()
         if not self.id:
@@ -158,6 +159,7 @@ class RigGroup:
         self.opacity = float(opacity)
         self.clip_path = clip_path
         self.role = role
+        self.transform = transform
         self.children: list[str | "RigGroup"] = []
 
     def group(
@@ -167,10 +169,32 @@ class RigGroup:
         opacity: float = 1.0,
         clip_path: str | None = None,
         role: str = "",
+        transform: str | None = None,
     ) -> "RigGroup":
-        g = RigGroup(group_id, pivot=pivot, opacity=opacity, clip_path=clip_path, role=role)
+        g = RigGroup(group_id, pivot=pivot, opacity=opacity, clip_path=clip_path, role=role, transform=transform)
         self.children.append(g)
         return g
+
+    def local_frame(
+        self,
+        cx: float,
+        cy: float,
+        rotate: float = 0.0,
+        scale_x: float = 1.0,
+        scale_y: float = 1.0,
+        skew_x: float = 0.0,
+        frame_id: str | None = None,
+    ) -> "RigGroup":
+        """Create a transformed child frame so tilted objects/icons can be drawn perfectly straight at (0, 0)."""
+        ops = [f"translate({_fmt(cx)},{_fmt(cy)})"]
+        if rotate:
+            ops.append(f"rotate({_fmt(rotate)})")
+        if skew_x:
+            ops.append(f"skewX({_fmt(skew_x)})")
+        if scale_x != 1.0 or scale_y != 1.0:
+            ops.append(f"scale({_fmt(scale_x)},{_fmt(scale_y)})")
+        fid = frame_id or f"{self.id}_local_{len(self.children)}"
+        return self.group(fid, transform=" ".join(ops))
 
     def path(
         self,
@@ -291,6 +315,69 @@ class RigGroup:
         d = PathBuilder.tapered_limb(x1, y1, x2, y2, r1, r2)
         return self.path(d, fill=fill, stroke=stroke, stroke_width=stroke_width, opacity=opacity)
 
+    def star(
+        self,
+        cx: float,
+        cy: float,
+        r_outer: float,
+        r_inner: float | None = None,
+        points: int = 5,
+        fill: str = "#facc15",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        """Draw a crisp mathematically symmetrical regular star."""
+        ri = float(r_outer) * 0.44 if r_inner is None else float(r_inner)
+        pts = []
+        total = max(3, int(points)) * 2
+        for i in range(total):
+            ang = -math.pi / 2 + (math.pi * i) / (total / 2)
+            r = float(r_outer) if i % 2 == 0 else ri
+            pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+        return self.polygon(pts, fill=fill, stroke=stroke, stroke_width=stroke_width, opacity=opacity)
+
+    def heart(
+        self,
+        cx: float,
+        cy: float,
+        size: float = 40.0,
+        fill: str = "#f43f5e",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        """Draw a symmetrical flat vector heart centered at (cx, cy)."""
+        s = float(size) / 2.0
+        d = (
+            PathBuilder()
+            .M(cx, cy + s * 0.92)
+            .C(cx - s * 1.15, cy + s * 0.25, cx - s * 1.15, cy - s * 0.85, cx, cy - s * 0.22)
+            .C(cx + s * 1.15, cy - s * 0.85, cx + s * 1.15, cy + s * 0.25, cx, cy + s * 0.92)
+            .Z()
+        )
+        return self.path(d, fill=fill, stroke=stroke, stroke_width=stroke_width, opacity=opacity)
+
+    def cart_icon(
+        self,
+        cx: float,
+        cy: float,
+        size: float = 48.0,
+        stroke: str = "#ffffff",
+        stroke_width: float = 4.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        """Draw a clean symmetrical shopping-cart icon centered at (cx, cy) — combine with local_frame() for tilted coins."""
+        s = float(size) / 48.0
+        p = lambda x, y: (cx + x * s, cy + y * s)
+        basket = PathBuilder()
+        basket.M(*p(-22, -16)).L(*p(-15, -16)).L(*p(-9, 8)).L(*p(15, 8)).L(*p(20, -10)).L(*p(-13, -10))
+        self.path(basket, fill="none", stroke=stroke, stroke_width=stroke_width, opacity=opacity)
+        self.line(*p(-8, 14), *p(14, 14), stroke=stroke, stroke_width=stroke_width * 0.85, opacity=opacity)
+        self.circle(*p(-7, 20), 3.6 * s, fill="none", stroke=stroke, stroke_width=stroke_width * 0.8, opacity=opacity)
+        self.circle(*p(12, 20), 3.6 * s, fill="none", stroke=stroke, stroke_width=stroke_width * 0.8, opacity=opacity)
+        return self
+
     def text(
         self,
         content: str,
@@ -322,6 +409,8 @@ class RigGroup:
             attrs.append(f'opacity="{_fmt(self.opacity)}"')
         if self.clip_path:
             attrs.append(f'clip-path="url(#{escape(self.clip_path)})"')
+        if self.transform:
+            attrs.append(f'transform="{escape(self.transform)}"')
         lines = [f"{pad}<g {' '.join(attrs)}>"]
         for ch in self.children:
             if isinstance(ch, RigGroup):
@@ -421,8 +510,9 @@ class RigScene:
         opacity: float = 1.0,
         clip_path: str | None = None,
         role: str = "",
+        transform: str | None = None,
     ) -> RigGroup:
-        g = RigGroup(group_id, pivot=pivot, opacity=opacity, clip_path=clip_path, role=role)
+        g = RigGroup(group_id, pivot=pivot, opacity=opacity, clip_path=clip_path, role=role, transform=transform)
         self._groups.append(g)
         return g
 

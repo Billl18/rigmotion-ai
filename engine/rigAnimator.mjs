@@ -229,6 +229,7 @@ function parseRigXml(svgText) {
           role: parseAttr(attrs, 'data-role') || '',
           opacity: Number(parseAttr(attrs, 'opacity') ?? 1),
           clipPath: parseAttr(attrs, 'clip-path'),
+          transform: parseAttr(attrs, 'transform'),
           ownXml: [],
           children: [],
         };
@@ -260,17 +261,22 @@ function parseRigXml(svgText) {
   return { vw, vh, defsXml, bgColor, motionPaths, rootGroups: root.children.filter((g) => g.role !== 'motion-paths') };
 }
 
-function rasterizeGroupOwnShapes(node, vw, vh, defsXml, supersample = 2) {
+function rasterizeGroupOwnShapes(node, vw, vh, defsXml, supersample = 2, transformChain = []) {
   if (!node.ownXml.length) return null;
   const openAttrs = [];
   if (node.clipPath) openAttrs.push(`clip-path="${node.clipPath}"`);
   const gOpen = openAttrs.length ? `<g ${openAttrs.join(' ')}>` : '<g>';
+  const tOpens = transformChain.map((t) => `<g transform="${t}">`).join('');
+  const tCloses = '</g>'.repeat(transformChain.length);
   const xml = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${vw}" height="${vh}" viewBox="0 0 ${vw} ${vh}">`,
     defsXml,
+    tOpens,
     gOpen,
     ...node.ownXml,
-    '</g></svg>',
+    '</g>',
+    tCloses,
+    '</svg>',
   ].join('\n');
 
   const targetW = Math.max(64, Math.round(vw * supersample));
@@ -412,8 +418,9 @@ export class AnimScene {
       this.bgMode = { type: 'solid', color: parsed.bgColor };
     }
 
-    const buildNode = (node) => {
-      const spriteInfo = rasterizeGroupOwnShapes(node, parsed.vw, parsed.vh, parsed.defsXml, supersample);
+    const buildNode = (node, parentTransforms = []) => {
+      const chain = node.transform ? [...parentTransforms, node.transform] : parentTransforms;
+      const spriteInfo = rasterizeGroupOwnShapes(node, parsed.vw, parsed.vh, parsed.defsXml, supersample, chain);
       let px = parsed.vw / 2;
       let py = parsed.vh / 2;
       if (node.pivotAttr) {
@@ -429,7 +436,7 @@ export class AnimScene {
       const part = new RigPart(node.id, spriteInfo, px, py, Number.isFinite(node.opacity) ? node.opacity : 1);
       this.partsById.set(node.id, part);
       for (const ch of node.children) {
-        part.children.push(buildNode(ch));
+        part.children.push(buildNode(ch, chain));
       }
       return part;
     };

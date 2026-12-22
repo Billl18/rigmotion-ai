@@ -12,7 +12,17 @@ Gunakan skill ini ketika membuat **Rig-Ready SVG dari gambar referensi** (khusus
 2. **DILARANG menempel path auto-trace (VTracer/Potrace) ke SVG** — `ref_blueprint.py` hanya jadi **penggaris angka** (`bbox`, `hex`, `grid`, dan `smooth_poly_pts` 6–14 titik).
 3. **DILARANG menebak warna `#HEX` atau posisi `(x, y)`** — wajib salin dari output `ref_blueprint.py` dan `scratch/ref_grid.png`.
 4. **DILARANG langsung berhenti hanya karena `IoU` global tinggi!** — wajib zoom `--crop` ke minimal **2–3 area paling rumit/meliuk** (karakter/wajah/tangan, ikon kecil, garis lengkung).
-5. **DILARANG menggambar elemen melengkung dengan garis lurus kaku:**
+5. **DILARANG menggambar elemen melengkung atau miring secara manual di ruang miring:**
+   - **Objek / koin / ikon / tag / kartu yang MIRING** → WAJIB gambar **lurus simetris `0°` di `(0, 0)`** di dalam **`parent.local_frame(cx, cy, rotate=deg, scale_x=..., scale_y=...)`**! Contoh:
+     ```python
+     coin = scene.group("coin_gold", pivot=(684, 368))
+     face = coin.local_frame(684, 368, rotate=42, scale_y=0.6)
+     face.circle(0, 14, 62, fill="#d98100")  # ketebalan koin 3D
+     face.circle(0, 0, 62, fill="#ffa800")   # muka koin
+     face.cart_icon(0, 0, size=54, stroke="#ffffff", stroke_width=4.5)
+     ```
+     *(JANGAN pernah menghitung koordinat koin/troli miring manual dengan kepala — dan JANGAN campur PNG ke dalam SVG!)*
+   - Gunakan helper simetris bawaan `g.star(...)`, `g.heart(...)`, dan `g.cart_icon(...)` bila cocok.
    - Lengan, kaki, dan jari/tangan → wajib pakai `g.limb(x1, y1, x2, y2, r1, r2, fill=...)` atau `smooth_poly` membulat (JANGAN `L` segitiga lancip!).
    - Kacamata, cincin, lengkungan kerah/lipatan, atau tali melengkung → wajib `ellipse`/`circle`/`C`/`smooth_poly` (JANGAN `<rect rx="5">` kotak atau `L ... L ... L` patah!).
 

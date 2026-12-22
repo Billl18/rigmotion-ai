@@ -29,7 +29,7 @@ Menghasilkan 1 file `.svg` bersih dengan hirarki `<g id="..." data-pivot="cx,cy"
   python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/v2_preview.png --crop x,y,w,h --out scratch/zoom_qa_1.png --step area1 --min-iou 78 --max-rmse 28
   python3 scripts/ref_blueprint.py --progression --ref scratch/ref_canvas.png --steps scratch/v1_preview.png scratch/v2_preview.png --final scratch/<slug>_preview.png --out scratch/<slug>_qa_progression.png
   ```
-- Tulis skrip Python memakai `scripts/rig_svg_kit.py` (`RigScene`, `RigGroup`, `PathBuilder`, termasuk `limb(x1, y1, x2, y2, r1, r2)` untuk kapsul sendi anti-putus), lalu jalankan:
+- Tulis skrip Python memakai `scripts/rig_svg_kit.py` (`RigScene`, `RigGroup`, `PathBuilder`, `limb(x1, y1, x2, y2, r1, r2)`, `local_frame(cx, cy, rotate, scale_x, scale_y, skew_x)` untuk menggambar objek/ikon miring tegak lurus di `(0, 0)` lalu diputar presisi, serta `star`, `heart`, `cart_icon`), lalu jalankan:
   ```bash
   python3 scripts/run_rig_svg.py scratch/rig_job.py --out output/<slug>.svg --preview scratch/<slug>_preview.png --qa scratch/<slug>_rig_qa.png
   ```
