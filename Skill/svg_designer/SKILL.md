@@ -22,9 +22,11 @@ Saat bagian berputar di Tahap 2 (`rotation`), ujung sambungan tidak boleh terlih
 - Susun urutan `<g>` dari belakang ke depan (mis. `arm_back` -> `body` -> `head` -> `arm_front`) agar tumpang-tindih natural.
 
 ## 3. Kualitas Visual Vektor (`scripts/rig_svg_kit.py`)
-- Gunakan `PathBuilder.smooth_poly(pts, closed=True)` untuk siluet organik agar kurva halus bebas sudut patah.
-- Manfaatkan `scene.linear_grad(...)`, `scene.radial_grad(...)`, `clip_rect`/`clip_path`, dan `opacity` untuk *shading*, *highlight*, dan kedalaman modern.
-- Jika gambar referensi mengandung lintasan gerak yang jelas (rute panah, orbit, lintasan mobil), tambahkan jalur panduan lewat `scene.motion_path('route_main', d)` agar bisa langsung diikuti oleh Tahap 2.
+- Gunakan **`g.limb(x1, y1, x2, y2, r1, r2, fill=...)`** (kapsul tirus berujung bulat berpusat tepat di sendi) untuk lengan, kaki, atau batang berengsel agar tidak pernah bolong/putus saat diputar.
+- Gunakan `PathBuilder.smooth_poly(pts, closed=True)` (6–10 titik anchor saja agar kurva mulus minim node) untuk siluet organik seperti rambut, pakaian, atau prop.
+- Manfaatkan `scene.linear_grad(...)`, `scene.radial_grad(...)`, `clip_rect`/`clip_path` (1 lapis cel-shading bersih), dan `opacity` untuk kedalaman modern.
+- Jika membuat karakter/objek dari **gambar referensi**, ikuti juga skill opsional **`Skill/ref_tracer_qa/SKILL.md`** (`scripts/ref_blueprint.py --analyze` -> `v1` block-out -> `--overlay` IoU QA -> baru detail & `--progression`).
+- Jika gambar referensi mengandung lintasan gerak yang jelas (rute panah, orbit, lintasan mobil), tambahkan jalur panduan lewat `scene.motion_path('route_main', d)` agar bisa langsung diikuti oleh Tahap 3.
 
 ## 4. QA Visual & Pivot Wajib (`run_rig_svg.py`)
 1. Jalankan:

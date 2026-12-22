@@ -27,12 +27,15 @@ jobs:
 
       - name: Syntax check & end-to-end two-stage smoke test
         run: |
-          python3 -m py_compile scripts/rig_svg_kit.py scripts/run_rig_svg.py
+          python3 -m py_compile scripts/rig_svg_kit.py scripts/run_rig_svg.py scripts/ref_blueprint.py
           node --check engine/rigAnimator.mjs
           node --check scripts/render_anim.mjs
           node --check scripts/audit_rig_anim.mjs
           node --check scripts/svg_to_png.mjs
           python3 scripts/run_rig_svg.py examples/smoke_rig_job.py --out output/smoke.svg --preview scratch/smoke_prev.png --qa scratch/smoke_qa.png
+          python3 scripts/ref_blueprint.py --analyze scratch/smoke_prev.png --width 1280 --height 720 --grid scratch/ref_grid.png --json scratch/ref_blueprint.json --ref-canvas scratch/ref_canvas.png
+          python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/smoke_prev.png --out scratch/qa_v1.png --step v1 --min-iou 90 --strict
+          python3 scripts/ref_blueprint.py --progression --ref scratch/ref_canvas.png --steps scratch/smoke_prev.png --final scratch/smoke_prev.png --out scratch/qa_prog.png
           node scripts/audit_rig_anim.mjs examples/smoke_anim_job.js --samples 120
           node scripts/render_anim.mjs examples/smoke_anim_job.js --preview scratch/smoke_sheet.png --out output/smoke.mp4 --fps 30
           ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=nokey=1:noprint_wrappers=1 output/smoke.mp4

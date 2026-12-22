@@ -7,6 +7,7 @@ hidden motion paths so Stage 2 (GSAP + @napi-rs/canvas) can animate every part c
 
 from __future__ import annotations
 
+import math
 from html import escape
 from pathlib import Path
 
@@ -70,6 +71,48 @@ class PathBuilder:
         if closed:
             pb.Z()
         return pb.build()
+
+    @classmethod
+    def tapered_limb(
+        cls,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        r1: float,
+        r2: float | None = None,
+    ) -> str:
+        """Build a clean rounded tapered capsule centered at joints (x1,y1) and (x2,y2) for gap-free rotation."""
+        ra = max(0.5, float(r1))
+        rb = ra if r2 is None else max(0.5, float(r2))
+        dx = float(x2) - float(x1)
+        dy = float(y2) - float(y1)
+        dist = math.hypot(dx, dy)
+        if dist <= abs(ra - rb) + 1e-3:
+            cx, cy, r = (x1, y1, ra) if ra >= rb else (x2, y2, rb)
+            return (
+                f"M {_fmt(cx - r)} {_fmt(cy)} "
+                f"A {_fmt(r)} {_fmt(r)} 0 1 0 {_fmt(cx + r)} {_fmt(cy)} "
+                f"A {_fmt(r)} {_fmt(r)} 0 1 0 {_fmt(cx - r)} {_fmt(cy)} Z"
+            )
+        base_ang = math.atan2(dy, dx)
+        sin_a = max(-0.9999, min(0.9999, (ra - rb) / dist))
+        half_span = math.acos(sin_a)
+        a_top = base_ang - half_span
+        a_bot = base_ang + half_span
+        p1_top = (x1 + ra * math.cos(a_top), y1 + ra * math.sin(a_top))
+        p2_top = (x2 + rb * math.cos(a_top), y2 + rb * math.sin(a_top))
+        p2_bot = (x2 + rb * math.cos(a_bot), y2 + rb * math.sin(a_bot))
+        p1_bot = (x1 + ra * math.cos(a_bot), y1 + ra * math.sin(a_bot))
+        large1 = 1 if (math.pi - half_span) > (math.pi / 2) else 0
+        large2 = 1 if half_span > (math.pi / 2) else 0
+        return (
+            f"M {_fmt(p1_top[0])} {_fmt(p1_top[1])} "
+            f"L {_fmt(p2_top[0])} {_fmt(p2_top[1])} "
+            f"A {_fmt(rb)} {_fmt(rb)} 0 {large2} 1 {_fmt(p2_bot[0])} {_fmt(p2_bot[1])} "
+            f"L {_fmt(p1_bot[0])} {_fmt(p1_bot[1])} "
+            f"A {_fmt(ra)} {_fmt(ra)} 0 {large1} 1 {_fmt(p1_top[0])} {_fmt(p1_top[1])} Z"
+        )
 
     def build(self) -> str:
         return " ".join(self._cmds)
@@ -230,6 +273,23 @@ class RigGroup:
         attrs = _style_attrs("none", stroke, stroke_width, opacity, linecap=linecap, dash=dash)
         self.children.append(f'<line x1="{_fmt(x1)}" y1="{_fmt(y1)}" x2="{_fmt(x2)}" y2="{_fmt(y2)}" {attrs} />')
         return self
+
+    def limb(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        r1: float,
+        r2: float | None = None,
+        fill: str = "#000000",
+        stroke: str = "none",
+        stroke_width: float = 0.0,
+        opacity: float = 1.0,
+    ) -> "RigGroup":
+        """Draw a joint-tucked tapered capsule limb connecting pivot (x1,y1) to (x2,y2)."""
+        d = PathBuilder.tapered_limb(x1, y1, x2, y2, r1, r2)
+        return self.path(d, fill=fill, stroke=stroke, stroke_width=stroke_width, opacity=opacity)
 
     def text(
         self,

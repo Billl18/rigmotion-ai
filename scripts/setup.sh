@@ -12,5 +12,13 @@ if [ ! -d "$ROOT_DIR/node_modules/@napi-rs/canvas" ] || [ ! -d "$ROOT_DIR/node_m
   npm install --no-audit --no-fund
 fi
 
+if ! python3 -c "import PIL, numpy" >/dev/null 2>&1; then
+  if command -v pip3 >/dev/null 2>&1; then
+    pip3 install --quiet --break-system-packages pillow numpy 2>/dev/null || pip3 install --quiet pillow numpy 2>/dev/null || echo "[warn] Install pillow & numpy manually for scripts/ref_blueprint.py"
+  else
+    echo "[warn] pillow/numpy not found; install them to use scripts/ref_blueprint.py"
+  fi
+fi
+
 echo "[ok] node: $(node -v) | python3: $(python3 --version) | ffmpeg ready"
 echo "[ok] RigMotion AI ready at $ROOT_DIR"

@@ -19,9 +19,15 @@ bash scripts/setup.sh
 
 ---
 
-## 2. Tahap 1 — Desain `Rig-Ready SVG` (`scripts/run_rig_svg.py`)
+## 2. Tahap 1 — Desain `Rig-Ready SVG` (`scripts/run_rig_svg.py` & `scripts/ref_blueprint.py`)
 Menghasilkan 1 file `.svg` bersih dengan hirarki `<g id="..." data-pivot="cx,cy">` dan opsional jalur gerak tersembunyi (`motion_path`):
-- Tulis skrip Python memakai `scripts/rig_svg_kit.py` (`RigScene`, `RigGroup`, `PathBuilder`), lalu jalankan:
+- Opsional penggaris gambar referensi & QA siluet (**tanpa** menempel node auto-trace sampah):
+  ```bash
+  python3 scripts/ref_blueprint.py --analyze <ref_img> --width 1920 --height 1080 --grid scratch/ref_grid.png --json scratch/ref_blueprint.json --ref-canvas scratch/ref_canvas.png
+  python3 scripts/ref_blueprint.py --overlay --ref scratch/ref_canvas.png --svg-png scratch/v1_preview.png --out scratch/qa_v1.png --step v1 --min-iou 75
+  python3 scripts/ref_blueprint.py --progression --ref scratch/ref_canvas.png --steps scratch/v1_preview.png scratch/v2_preview.png --final scratch/<slug>_preview.png --out scratch/<slug>_qa_progression.png
+  ```
+- Tulis skrip Python memakai `scripts/rig_svg_kit.py` (`RigScene`, `RigGroup`, `PathBuilder`, termasuk `limb(x1, y1, x2, y2, r1, r2)` untuk kapsul sendi anti-putus), lalu jalankan:
   ```bash
   python3 scripts/run_rig_svg.py scratch/rig_job.py --out output/<slug>.svg --preview scratch/<slug>_preview.png --qa scratch/<slug>_rig_qa.png
   ```
@@ -52,6 +58,7 @@ Memuat `.svg` hasil Tahap 1 lewat `scene.mountSvg(svgPath)` sehingga tiap `<g id
 ---
 
 ## 4. Skill Teknis Opsional (`Skill/`)
-- **`Skill/svg_designer/SKILL.md`** — Panduan desain `Rig-Ready SVG` dari gambar referensi (dekomposisi bagian bergerak, penempatan `data-pivot`, teknik *tucking* sambungan sendi, dan QA pivot).
+- **`Skill/ref_tracer_qa/SKILL.md`** — Panduan *reference ruler* & overlay IoU QA (`scripts/ref_blueprint.py`) untuk membuat flat character/prop SVG bersih minim node lewat blok-out bertahap (`v1` -> `v2` -> detail).
+- **`Skill/svg_designer/SKILL.md`** — Panduan desain `Rig-Ready SVG` dari gambar referensi (dekomposisi bagian bergerak, `g.limb`, penempatan `data-pivot`, teknik *tucking* sambungan sendi, dan QA pivot).
 - **`Skill/motion_conceptor/SKILL.md`** — Panduan Motion Director untuk menyusun kontrak `motion_concept.txt` (`[SPEC]`, `[RIG MAP]`, `[BEAT SHEET]`, `[SECONDARY & SAFETY]`) sebelum membuat kode animasi.
 - **`Skill/svg_animator/SKILL.md`** — Panduan koreografi animasi (Parent–Child, `sequence`, `followPath`, `trimPath`, kamera, secondary motion, loop mulus, audit kontinuitas, dan QA contact sheet).
