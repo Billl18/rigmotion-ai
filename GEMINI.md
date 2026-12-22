@@ -49,10 +49,11 @@ Memuat `.svg` hasil Tahap 1 lewat `scene.mountSvg(svgPath)` sehingga tiap `<g id
     ```bash
     node scripts/render_anim.mjs scratch/anim_job.js --preview scratch/sheet.png
     ```
-  - Render video MP4 final (mis. 1080p/4K 60fps):
+  - Render video MP4 final (mis. 1080p atau 4K 60fps; tambahkan `--target-mb 75` untuk True-CBR bitrate stabil):
     ```bash
-    node scripts/render_anim.mjs scratch/anim_job.js --out output/<slug>.mp4 --fps 60 --width 1920 --height 1080
+    node scripts/render_anim.mjs scratch/anim_job.js --out output/<slug>.mp4 --fps 60 --width 3840 --height 2160 --target-mb 75
     ```
+    *(Flag `--width`/`--height`/`--fps` CLI otomatis menskala koordinat logis `[SIZE]` ke resolusi output final tanpa merusak posisi `TrimPaths`, `followPath`, atau kamera.)*
 - Fitur dinamis tersedia di `engine/rigAnimator.mjs` (`bm`):
   - **AE & Motion Path:** `bm.followPath` (+ *autoOrient* & *bank*), `bm.steeringTrack`, `scene.addTrimPath` (*Trim Paths*), `scene.camera` (*Null Camera* pan/zoom/rot), `bm.popIn`, `bm.slideIn`, `bm.floatIdle`, `bm.swing`, `bm.spin`, `bm.bounceDropOffset`.
   - **Kontinuitas C0/C1 Anti-Jitter:** `bm.sequence` (chaining fase otomatis `endState -> next.startState`), `bm.stepSpring` (damped spring analitik), `bm.smoothWindow`, `bm.smoothPulse`, `bm.lerpDeg`, `bm.normalizeDeg`, `bm.ease`, `bm.clamp`, `bm.lerp`.
